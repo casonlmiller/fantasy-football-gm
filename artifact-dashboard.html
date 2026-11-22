@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fantasy Football GM</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Night-game scoreboard: deep slate field, chalk-blue accent, condensed numerals; sidebar nav on desktop, scrolling tab rail on phones. Single dark theme by request. */
+:root {
+  --bg: #0a0e15;
+  --surface: #111724;
+  --surface-2: #172031;
+  --line: #233047;
+  --text: #e6ebf4;
+  --muted: #8794ab;
+  --accent: #6ea8ff;
+  --accent-ink: #0a1830;
+  --crit: #f0606a;
+  --warn: #e9c252;
+  --good: #4fc58f;
+  --info: #7c8aa3;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --font-body: "Source Sans 3", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --r: 10px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font-body); }
+a { color: var(--accent); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.num, td.n, .tile b { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: .02em; text-wrap: balance; margin: 0; }
+h2 { font-size: 22px; font-weight: 600; }
+h3 { font-size: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+
+.app { display: grid; grid-template-columns: 220px 1fr; min-height: 100%; }
+.side { position: sticky; top: 0; height: 100vh; overflow: auto; border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; background: var(--surface); }
+.brand { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: .04em; padding: 0 8px; }
+.brand small { display: block; font: 500 12px var(--font-body); color: var(--muted); letter-spacing: 0; }
+nav.rail { display: flex; flex-direction: column; gap: 2px; }
+nav.rail a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap; }
+nav.rail a:hover { background: var(--surface-2); color: var(--text); }
+nav.rail a[aria-current="page"] { background: var(--surface-2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+.badge { min-width: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 700; text-align: center; background: var(--crit); color: #fff; }
+.badge.warn { background: var(--warn); color: #1a1406; }
+
+main { min-width: 0; padding: 0 24px 60px; }
+.topbar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 0; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.topbar .spacer { flex: 1; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.chip b { color: var(--text); font-weight: 600; }
+.chip.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.chip.stale::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+select, input[type=text], input[type=search], input[type=time], input[type=number] { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font-weight: 600; text-decoration: none; color: var(--text); white-space: nowrap; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.small { padding: 4px 10px; font-size: 13px; }
+.btn[disabled] { opacity: .5; cursor: progress; }
+
+.grid { display: grid; gap: 16px; }
+.cols-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.cols-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
+.tile span { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.tile b { font: 600 26px/1.15 var(--font-display); }
+.tile em { display: block; font-style: normal; font-size: 13px; color: var(--muted); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.section { display: flex; flex-direction: column; gap: 16px; }
+.view-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.view-title h2 { font-size: 30px; }
+
+.item { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--surface-2); }
+.item.critical { border-left-color: var(--crit); }
+.item.important { border-left-color: var(--warn); }
+.item summary { list-style: none; cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
+.item summary::-webkit-details-marker { display: none; }
+.item .title { font-weight: 600; }
+.item .meta { font-size: 13px; color: var(--muted); }
+.item .body { padding: 0 12px 12px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
+.item .body dt { color: var(--muted); }
+.item .body dd { margin: 0; }
+.sev { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; align-self: start; }
+.sev.critical { background: color-mix(in srgb, var(--crit) 22%, transparent); color: var(--crit); }
+.sev.important { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.sev.info { background: color-mix(in srgb, var(--info) 20%, transparent); color: var(--muted); }
+
+.pc { display: grid; grid-template-columns: 44px 1fr auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid transparent; min-width: 0; }
+.pc.click { cursor: pointer; }
+.pc.click:hover { border-color: var(--line); }
+.pc .slot { font: 700 13px var(--font-display); letter-spacing: .06em; color: var(--muted); text-align: center; }
+.pc .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pc .sub { grid-column: 2; font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.pc .pts { grid-row: 1 / span 2; grid-column: 3; text-align: right; }
+.pc .pts b { font: 600 20px var(--font-display); display: block; }
+.pc .pts small { font-size: 11.5px; color: var(--muted); }
+.pos { font: 700 11px var(--font-body); padding: 0 5px; border-radius: 4px; background: var(--line); color: var(--text); }
+.pos.QB { background: #5b3c88; } .pos.RB { background: #1f6b54; } .pos.WR { background: #285c96; } .pos.TE { background: #8a5a1c; } .pos.K { background: #4b5566; } .pos.DEF { background: #6b2f3a; }
+.inj { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--warn); }
+.inj.out { background: color-mix(in srgb, var(--crit) 25%, transparent); color: var(--crit); }
+.lock { font-size: 11px; color: var(--muted); }
+.empty { color: var(--crit); font-weight: 600; }
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); vertical-align: top; }
+td.n, th.n { text-align: right; }
+tr.me td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.scroll { overflow-x: auto; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.mbar { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
+.mbar .side-l, .mbar .side-r { display: flex; flex-direction: column; gap: 4px; }
+.mbar .side-r { align-items: flex-end; text-align: right; }
+.mbar .big { font: 600 34px/1 var(--font-display); }
+.mbar .vs { font: 600 14px var(--font-display); color: var(--muted); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.tag.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
+.tag.bad { color: var(--crit); border-color: color-mix(in srgb, var(--crit) 40%, transparent); }
+.verdict { font: 700 34px var(--font-display); letter-spacing: .04em; }
+.verdict.Accept { color: var(--good); } .verdict.Decline { color: var(--crit); } .verdict.Negotiate { color: var(--warn); }
+.note { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; }
+.banner { border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; background: var(--surface); }
+.banner.err { border-color: color-mix(in srgb, var(--crit) 50%, transparent); }
+.banner.warnb { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; cursor: pointer; color: var(--muted); font-weight: 600; }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.pick { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; }
+.pick:hover { background: var(--surface-2); }
+.list-scroll { max-height: 380px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.skeleton { color: var(--muted); padding: 24px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r); }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 13px; word-break: break-all; }
+.toggle { display: flex; align-items: center; gap: 8px; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+
+.fab { position: fixed; right: 20px; bottom: 20px; z-index: 20; }
+.drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 100%); background: var(--surface); border-left: 1px solid var(--line); z-index: 30; display: flex; flex-direction: column; transform: translateX(100%); transition: transform .2s; }
+.drawer.open { transform: none; }
+.drawer header { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+.chat { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.msg { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); white-space: pre-wrap; font-size: 14px; }
+.msg.me { background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); align-self: flex-end; max-width: 85%; }
+.drawer form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.drawer textarea { flex: 1; resize: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .side { position: sticky; top: 0; z-index: 10; height: auto; flex-direction: row; align-items: center; padding: 8px 12px; gap: 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .brand { font-size: 19px; padding: 0; white-space: nowrap; } .brand small { display: none; }
+  nav.rail { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  nav.rail a { padding: 6px 10px; }
+  nav.rail a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--accent); }
+  .side .foot { display: none; }
+  main { padding: 0 16px 80px; }
+  .topbar { position: static; }
+  .view-title h2 { font-size: 26px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">FANTASY GM<small>Your Sleeper general manager</small></div>
+    <nav class="rail" id="nav" aria-label="Main"></nav>
+    <div class="foot small muted" style="margin-top:auto;padding:0 8px">Advisory only. You make every move in Sleeper.</div>
+  </aside>
+  <main>
+    <div class="topbar" id="topbar"></div>
+    <div id="view" class="section"></div>
+  </main>
+</div>
+<button class="btn primary fab" id="askBtn" hidden aria-controls="drawer">Ask your GM</button>
+<aside class="drawer" id="drawer" aria-label="AI assistant">
+  <header><div><h2 style="font-size:20px">Ask your GM</h2><div class="small muted">Answers from your live league data</div></div><button class="btn small" id="closeDrawer">Close</button></header>
+  <div class="chat" id="chat"></div>
+  <form id="askForm"><textarea id="askInput" rows="2" placeholder="Who should I start at flex?"></textarea><button class="btn primary" id="askSend">Ask</button></form>
+</aside>
+
+<script>
+const SERVER = 'Fantasy Football GM';
+const VIEWS = [
+  ['dashboard', 'GM Dashboard'], ['all-leagues', 'All Leagues'], ['my-team', 'My Team'], ['start-sit', 'Start/Sit'], ['waivers', 'Waivers'],
+  ['trade-center', 'Trade Center'], ['player-research', 'Player Research'], ['league-intel', 'League Intelligence'], ['alerts', 'Alerts'], ['gm-settings', 'Settings'],
+];
+const S = {
+  mcp: null, sample: null, conn: 'loading', connErr: null,
+  status: null, statusAt: null, overview: null, league: {}, leagueId: null, alerts: null,
+  waivers: {}, wPos: '', rosters: {}, trade: { partner: null, give: new Set(), get: new Set(), result: null }, finder: {},
+  research: { q: '', results: null, profile: null, compare: null, scouting: null, leagueView: null },
+  ss: { variant: 'optimal', cmpA: '', cmpB: '' }, alertFilter: 'open', busy: {}, errors: {}, chat: [],
+};
+let watches = [];
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const tz = () => S.status?.settings?.timezone || 'America/New_York';
+function fmtTime(iso, opts) {
+  if (!iso) return '—';
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: tz(), weekday: 'short', hour: 'numeric', minute: '2-digit', ...(opts || {}) }).format(new Date(iso)); } catch { return iso; }
+}
+function ago(iso) {
+  if (!iso) return 'never';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return 'just now'; if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60); if (h < 36) return `${h} h ago`;
+  return `${Math.round(h / 24)} d ago`;
+}
+const fx = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
+
+// ---------- connector plumbing ----------
+const ERR_COPY = {
+  server_not_connected: `The "${SERVER}" connector isn't connected for your account. Add it in claude.ai → Customize → Connectors, using exactly that name, then reload this page.`,
+  needs_reauth: `Reconnect "${SERVER}" in claude.ai → Customize → Connectors.`,
+  selection_required: `You have more than one connector named "${SERVER}". Choose one when claude.ai asks, or rename the extra one.`,
+  not_in_manifest: 'This page is not allowed to use the connector in this view. Reload and allow it when asked.',
+  blocked_by_policy: 'Your organization blocks this connector tool.',
+  approval_required: 'This action needs your approval. Press the button again and choose Allow.',
+  server_unavailable: 'The backend did not answer in time. Showing the last data received.',
+  not_granted: 'Connectors are not available in this view. Open the artifact in claude.ai.',
+  capability_disabled: 'Connectors are not available in this view. Open the artifact in claude.ai.',
+};
+const errText = e => (e?.code === 'tool_error' ? String(e.message || '').replace(/^Error:\s*/, '') : ERR_COPY[e?.code] || e?.message || 'Something went wrong.');
+async function call(tool, input = {}, { fresh = false } = {}) {
+  if (!S.mcp) throw { code: 'not_granted' };
+  const opts = fresh ? { cache: { refresh: true, staleTime: 0, gcTime: 604800000 } } : { cache: { staleTime: 30000, gcTime: 604800000 } };
+  try { return (await S.mcp.callTool(SERVER, tool, input, opts)).payload; }
+  catch (e) {
+    if (e?.retryable && /^gm_(status|overview|league|rosters|waivers|alerts|player|briefing|trade)/.test(tool)) {
+      await new Promise(r => setTimeout(r, Math.min(e.retryAfterMs || 1500, 5000) + Math.random() * 500));
+      return (await S.mcp.callTool(SERVER, tool, input, opts)).payload;
+    }
+    throw e;
+  }
+}
+async function act(tool, input = {}) { if (!S.mcp) throw { code: 'not_granted' }; return (await S.mcp.callTool(SERVER, tool, input, { cache: false })).payload; }
+function watch(tool, input, onData, key) {
+  const off = S.mcp.watchTool(SERVER, tool, input, ev => {
+    if (ev.type === 'data') { S.errors[key] = null; onData(ev.result.payload, ev.result.cache?.storedAt); render(); }
+    else {
+      const code = ev.error?.code;
+      if (['server_not_connected', 'needs_reauth', 'not_granted', 'capability_disabled', 'selection_required', 'not_in_manifest', 'blocked_by_policy'].includes(code)) { S.conn = 'error'; S.connErr = ev.error; }
+      S.errors[key] = ev.error; render();
+    }
+  }, { refetchInterval: 300000, cache: { staleTime: 60000, gcTime: 604800000 } });
+  watches.push(off); return off;
+}
+
+async function boot() {
+  render();
+  if (!window.claude?.use) { S.conn = 'nomcp'; render(); return; }
+  claude.use('sample').then(s => { S.sample = s; $('#askBtn').hidden = !s; }).catch(() => {});
+  const mcp = await claude.use('mcp').catch(() => null);
+  if (!mcp) { S.conn = 'nomcp'; render(); return; }
+  S.mcp = mcp; S.conn = 'ok';
+  watch('gm_status', {}, (d, at) => {
+    S.status = d; S.statusAt = at;
+    if (!S.leagueId || !d.leagues.some(l => l.league_id === S.leagueId)) {
+      let saved = null; try { saved = localStorage.getItem('ffgm_league'); } catch {}
+      S.leagueId = d.leagues.find(l => l.league_id === saved)?.league_id || d.leagues[0]?.league_id || null;
+      if (S.leagueId) watchLeague();
+    }
+    if (d.configured && !S.overview) watch('gm_overview', {}, o => { S.overview = o; }, 'overview');
+  }, 'status');
+  loadAlerts();
+}
+let leagueWatch = null;
+function watchLeague() {
+  if (leagueWatch) { leagueWatch(); leagueWatch = null; }
+  if (!S.leagueId) return;
+  const id = S.leagueId;
+  leagueWatch = watch('gm_league', { league_id: id }, d => { S.league[id] = d; }, `league:${id}`);
+}
+async function loadAlerts() {
+  try { S.alerts = (await call('gm_alerts', { status: 'all', limit: 120 }, { fresh: true })).alerts; S.errors.alerts = null; }
+  catch (e) { S.errors.alerts = e; }
+  render();
+}
+async function refreshNow(full = false) {
+  S.busy.refresh = true; render();
+  try {
+    const r = await act('gm_refresh', full ? { full: true } : {});
+    S.lastRefreshResult = r;
+    await S.mcp.invalidate(SERVER).catch(() => {});
+    S.waivers = {}; S.rosters = {}; S.finder = {};
+    loadAlerts();
+  } catch (e) { S.lastRefreshResult = { error: errText(e) }; }
+  S.busy.refresh = false; render();
+}
+function setLeague(id) {
+  S.leagueId = id; try { localStorage.setItem('ffgm_league', id); } catch {}
+  S.trade = { partner: null, give: new Set(), get: new Set(), result: null };
+  watchLeague(); render();
+}
+
+// ---------- small renderers ----------
+const injPill = inj => (inj ? `<span class="inj ${['Out', 'IR', 'Sus', 'PUP', 'NFI'].includes(inj) ? 'out' : ''}">${esc(inj === 'Questionable' ? 'Q' : inj === 'Doubtful' ? 'D' : inj)}</span>` : '');
+function spark(vals) {
+  const v = (vals || []).map(x => (x == null ? null : +x));
+  if (!v.some(x => x != null)) return '';
+  const max = Math.max(1, ...v.filter(x => x != null)), w = 54, h = 16, step = w / Math.max(1, v.length - 1);
+  const pts = v.map((x, i) => (x == null ? null : [i * step, h - (x / max) * (h - 2) - 1]));
+  const path = pts.filter(Boolean).map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+  const last = pts.filter(Boolean).at(-1);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="Last ${v.length} weeks: ${v.map(x => (x == null ? '—' : x)).join(', ')}"><path d="${path}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>${last ? `<circle cx="${last[0]}" cy="${last[1]}" r="2" fill="var(--accent)"/>` : ''}</svg>`;
+}
+function pcard(p, slot = '', opts = {}) {
+  if (!p) return `<div class="pc"><div class="slot">${esc(slot)}</div><div class="nm empty">Empty slot</div><div class="pts"><b>0.0</b></div></div>`;
+  const sub = [`<span class="pos ${esc(p.pos)}">${esc(p.pos)}</span>`, esc(p.team || 'FA'), p.bye ? '<span class="inj out">BYE</span>' : esc(p.opp || ''), injPill(p.inj), p.locked ? '<span class="lock">🔒 locked</span>' : (p.kickoff ? `<span>${esc(fmtTime(p.kickoff))}</span>` : ''), spark(p.last)].filter(Boolean).join(' ');
+  return `<div class="pc ${opts.click !== false ? 'click' : ''}" data-player="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
+    <div class="slot">${esc(slot || p.pos)}</div><div class="nm">${esc(p.name)}</div>
+    <div class="pts"><b class="num">${p.has_proj === false ? '—' : fx(p.proj)}</b><small>${opts.metric || 'proj'} · avg ${fx(p.avg)}</small></div>
+    <div class="sub">${sub}</div></div>`;
+}
+function item(a, extra = '') {
+  const deadline = a.deadline || a.body?.deadline;
+  return `<details class="item ${esc(a.severity)}"><summary><div><div class="title">${esc(a.title)}</div><div class="meta">${esc(a.league_name || '')}${deadline ? ` · by ${esc(fmtTime(deadline))}` : ''}</div></div><span class="sev ${esc(a.severity)}">${esc(a.severity)}</span></summary>
+    <dl class="body">${a.body ? `<dt>What changed</dt><dd>${esc(a.body.what_changed)}</dd><dt>Why it matters</dt><dd>${esc(a.body.why)}</dd><dt>Recommended</dt><dd>${esc(a.body.action)}</dd>${a.body.source ? `<dt>Source</dt><dd>${esc(a.body.source.name)} · ${esc(fmtTime(a.body.source.at, { month: 'short', day: 'numeric' }))}</dd>` : ''}${a.body.link ? `<dt>Sleeper</dt><dd><a href="${esc(a.body.link)}" target="_blank" rel="noopener">View in Sleeper</a></dd>` : ''}`
+      : `<dt>Recommended</dt><dd>${esc(a.action)}</dd>${a.gain != null ? `<dt>Impact</dt><dd>${a.category === 'waiver' ? `Value score ${fx(a.gain)}` : `+${fx(a.gain)} projected pts`}</dd>` : ''}<dt>Source</dt><dd>${a.category === 'lineup' ? 'Sleeper rosters + Sleeper projections (unofficial), scored with your league settings' : 'Sleeper rosters + weekly stats, scored with your league settings'}</dd>${a.league_id ? `<dt>Sleeper</dt><dd><a href="https://sleeper.com/leagues/${esc(a.league_id)}" target="_blank" rel="noopener">View in Sleeper</a></dd>` : ''}`}</dl>${extra}</details>`;
+}
+const panel = (title, body, right = '') => `<section class="panel"><header><h3>${title}</h3>${right}</header>${body}</section>`;
+const sectionErr = key => (S.errors[key] ? `<div class="banner err small">${esc(errText(S.errors[key]))}</div>` : '');
+const loading = what => `<div class="skeleton">Loading ${esc(what)} from your backend…</div>`;
+
+// ---------- chrome ----------
+function renderNav() {
+  const open = (S.alerts || []).filter(a => ['new', 'read'].includes(a.status) && !a.simulated);
+  const crit = open.filter(a => a.severity === 'critical').length, imp = open.filter(a => a.severity === 'important').length;
+  const cur = currentView();
+  $('#nav').innerHTML = VIEWS.map(([id, label]) => `<a href="#${id}" ${cur === id ? 'aria-current="page"' : ''}>${label}${id === 'alerts' && (crit || imp) ? `<span class="badge ${crit ? '' : 'warn'}">${crit || imp}</span>` : ''}</a>`).join('');
+}
+function renderTop() {
+  const st = S.status;
+  if (!st || !st.configured) { $('#topbar').innerHTML = `<span class="chip">Fantasy GM</span><span class="spacer"></span>`; return; }
+  const sc = st.season || {};
+  const fresh = st.last_success && Date.now() - Date.parse(st.last_success) < 3 * 3600e3;
+  const weekLabel = sc.mode === 'regular' ? `Week ${sc.display_week}` : sc.mode === 'offseason' ? 'Offseason' : sc.mode === 'postseason' ? 'NFL postseason' : sc.mode === 'preseason' ? 'Preseason' : '—';
+  $('#topbar').innerHTML = `<span class="chip"><b>${esc(sc.season || '')}</b> ${esc(weekLabel)}</span>
+    <span class="chip ${fresh ? 'live' : 'stale'}" title="Last successful refresh">Updated <b>${esc(ago(st.last_success))}</b></span>
+    ${st.leagues.length ? `<label class="row small muted" for="leagueSel">League <select id="leagueSel">${st.leagues.map(l => `<option value="${esc(l.league_id)}" ${l.league_id === S.leagueId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
+    <span class="spacer"></span>
+    ${S.leagueId ? `<a class="btn small" href="https://sleeper.com/leagues/${esc(S.leagueId)}" target="_blank" rel="noopener">View in Sleeper</a>` : ''}
+    <button class="btn small primary" data-act="refresh" ${S.busy.refresh ? 'disabled' : ''}>${S.busy.refresh ? 'Refreshing…' : 'Refresh now'}</button>`;
+}
+function currentView() { const h = location.hash.slice(1); return VIEWS.some(v => v[0] === h) ? h : 'dashboard'; }
+
+// ---------- setup / connection screens ----------
+function connectionScreen() {
+  if (S.conn === 'loading') return loading('connection');
+  const err = S.connErr;
+  return `<div class="view-title"><h2>Connect your backend</h2></div>
+  ${err ? `<div class="banner err">${esc(errText(err))}</div>` : ''}
+  ${S.conn === 'nomcp' ? '<div class="banner warnb">This view cannot use connectors. Open the artifact in claude.ai (web, desktop or mobile app) while signed in.</div>' : ''}
+  <div class="grid cols-2">
+  ${panel('How this app is wired', `<p class="small">This dashboard can't reach the internet directly, so it reads everything through <b>your own backend</b>: a small Cloudflare Worker that pulls Sleeper data, runs the analysis on a schedule and sends your email alerts. Claude connects to it as a custom connector.</p>
+    <ol class="steps small"><li>Deploy the Worker (instructions in the chat where this dashboard was built).</li>
+    <li>In claude.ai open <b>Customize → Connectors → Add custom connector</b>.</li>
+    <li>Name it exactly <code>${SERVER}</code> and paste your connector URL: <code>https://&lt;your-worker&gt;.workers.dev/mcp/&lt;ACCESS_TOKEN&gt;</code></li>
+    <li>Reload this page and choose <b>Allow</b> when Claude asks whether the page may use the connector.</li></ol>`)}
+  ${panel('What it never does', `<p class="small">The backend only reads Sleeper's public API. It cannot set lineups, add or drop players, submit claims or trades, and it never asks for your Sleeper password.</p>`)}
+  </div>`;
+}
+function setupScreen() {
+  return `<div class="view-title"><h2>Set up your GM</h2></div>
+  <div class="grid cols-2">${panel('Your Sleeper username', `<form id="setupForm" class="stack"><label class="small muted" for="username">Sleeper username (public, no password)</label>
+    <input id="username" type="text" autocomplete="off" placeholder="e.g. gridirongreg" required>
+    <button class="btn primary" ${S.busy.setup ? 'disabled' : ''}>${S.busy.setup ? 'Discovering leagues and loading data… (up to a minute)' : 'Find my leagues'}</button>
+    ${S.setupErr ? `<div class="banner err small">${esc(S.setupErr)}</div>` : ''}</form>
+    <p class="note">The first load pulls your leagues, rosters, the NFL player database, this season's weekly stats and projections.</p>`)}
+  ${panel('Backend status', `<p class="small">Connected to <b>${SERVER}</b>. Server time ${esc(S.status?.server_time || '')}.</p>${(S.status?.channels || []).map(c => `<div class="small">${esc(c.name)}: ${c.enabled ? '<span class="tag good">configured</span>' : `<span class="tag">not configured</span> <span class="muted">missing ${esc(c.missing.join(', '))}</span>`}</div>`).join('')}`)}</div>`;
+}
+
+// ---------- views ----------
+function viewDashboard() {
+  const L = S.league[S.leagueId], st = S.status, ov = S.overview;
+  if (!L) return sectionErr(`league:${S.leagueId}`) + loading('your league');
+  const m = L.matchup, lu = L.lineup, me = L.standings.find(s => s.is_me);
+  const queue = (ov?.action_queue || []).filter(a => a.league_id === S.leagueId);
+  const urgent = (S.alerts || []).filter(a => !a.simulated && ['new', 'read'].includes(a.status) && a.severity !== 'info' && (!a.league_id || a.league_id === S.leagueId)).slice(0, 4);
+  const myProj = lu?.optimal_total ?? m?.my_projected, oppProj = m?.opp_projected;
+  const total = Math.max(1, (myProj || 0) + (oppProj || 0));
+  return `<div class="view-title"><h2>${esc(L.league.name)}</h2><span class="muted small">${esc(L.league.format.join(' · '))} · ${esc(L.league.type)} · ${L.league.total_rosters} teams</span></div>
+  ${sectionErr(`league:${S.leagueId}`)}
+  <div class="tiles">
+    <div class="tile"><span>Record</span><b>${me ? `${me.wins}-${me.losses}${me.ties ? `-${me.ties}` : ''}` : '—'}</b><em>#${me?.rank ?? '—'} of ${L.standings.length}</em></div>
+    <div class="tile"><span>Playoff odds</span><b>${me?.playoff_pct != null ? `${me.playoff_pct}%` : '—'}</b><em>${esc(L.strategy?.label || '')} · model</em></div>
+    <div class="tile"><span>Points for</span><b>${fx(me?.pf)}</b><em>against ${fx(me?.pa)}</em></div>
+    <div class="tile"><span>Lineup gain</span><b>${lu ? `+${fx(lu.gain)}` : '—'}</b><em>available this week</em></div>
+  </div>
+  <div class="grid cols-2">
+    ${panel(`Week ${esc(L.season.display_week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · optimal lineup</span></div><span class="vs">VS</span>
+      <div class="side-r"><span class="small muted">${esc(m.opponent.team)}</span><span class="big num">${fx(oppProj)}</span><span class="small muted">${fx(m.opp_points)} scored · their lineup</span></div></div>
+      <div class="bar" role="img" aria-label="Projected share"><i style="width:${((myProj || 0) / total * 100).toFixed(1)}%"></i></div>
+      <div class="small muted">${lu?.posture_note ? esc(lu.posture_note) : ''} Projected margin ${lu?.projected_margin != null ? `${lu.projected_margin > 0 ? '+' : ''}${fx(lu.projected_margin)}` : '—'}.</div>`
+      : m?.bye_week ? '<p class="muted">Bye week in your league.</p>' : '<p class="muted">No matchup this week.</p>')}
+    ${panel('Daily briefing', briefingSummary(), `<button class="btn small" data-act="briefing">${S.briefing ? 'Regenerate' : 'Open'}</button>`)}
+  </div>
+  <div class="grid cols-2">
+    ${panel('Top recommended actions', queue.length ? `<div class="stack">${queue.slice(0, 6).map(a => item(a)).join('')}</div>` : '<p class="muted">Nothing needs your attention in this league right now.</p>')}
+    ${panel('Urgent alerts', urgent.length ? `<div class="stack">${urgent.map(a => item(a)).join('')}</div>` : '<p class="muted">No open critical or important alerts.</p>', '<a class="small" href="#alerts">All alerts</a>')}
+  </div>
+  ${panel('My starters', lu ? `<div class="grid cols-3">${lu.current.map((p, i) => pcard(p, lu.slots[i])).join('')}</div><div class="small muted">Current lineup projects ${fx(lu.current_total)}; optimal ${fx(lu.optimal_total)}. <a href="#start-sit">Open Start/Sit</a></div>` : '<p class="muted">No active week.</p>')}
+  ${sourcesNote(L)}`;
+}
+function briefingSummary() {
+  const b = S.briefing;
+  if (!b) return `<p class="small muted">Your briefing is built every morning at ${esc(S.status?.settings?.briefing_time || '07:00')} (${esc(tz())}) and emailed when email is set up. Open it to see today's version.</p>`;
+  return `<p>${esc(b.executive_summary)}</p><div class="small muted">Built ${esc(fmtTime(b.generated_at))}${b.emailed_at ? ` · emailed ${esc(fmtTime(b.emailed_at))}` : ''}</div>
+    ${b.start_sit.length ? `<div class="small"><b>Start/sit:</b> ${b.start_sit.map(s => `${esc(s.league)} +${fx(s.gain)}`).join(' · ')}</div>` : ''}
+    ${b.waivers.length ? `<div class="small"><b>Waivers:</b> ${b.waivers.map(w => `${esc(w.league)}: ${esc(w.items[0]?.add)}`).join(' · ')}</div>` : ''}
+    ${b.trades.length ? `<div class="small"><b>Trade idea:</b> ${b.trades.map(t => `${esc(t.league)}: ${esc(t.give)} for ${esc(t.get)}`).join(' · ')}</div>` : ''}
+    ${b.injuries.length ? `<div class="small"><b>Injuries:</b> ${b.injuries.slice(0, 6).map(i => `${esc(i.player)} (${esc(i.status)})`).join(', ')}</div>` : ''}
+    ${b.outlook.length ? `<div class="small"><b>Outlook:</b> ${b.outlook.map(o => `${esc(o.league)} ${esc(o.label || '')}${o.playoff_pct != null ? ` ${o.playoff_pct}%` : ''}`).join(' · ')}</div>` : ''}`;
+}
+function sourcesNote(L) {
+  const s = L.sources;
+  return `<p class="note">League data: ${esc(s.league_data.name)}, fetched ${esc(ago(s.league_data.fetched?.rosters))}. Projections: ${esc(s.projections.name)}, ${esc(ago(s.projections.fetched_at))}. Kickoffs: ${esc(s.kickoffs.name)}${s.kickoffs.known ? '' : ' (unavailable, so game locks may be missing)'}. Player database refreshed ${esc(ago(s.players.fetched_at))}.</p>`;
+}
+function viewAll() {
+  const ov = S.overview;
+  if (!ov) return sectionErr('overview') + loading('all leagues');
+  return `<div class="view-title"><h2>All leagues</h2><span class="muted small">${ov.leagues.length} leagues · actions merged across leagues</span></div>
+  <div class="grid cols-3">${ov.leagues.map(l => l.error ? panel(esc(l.name), `<p class="muted">${esc(l.error)}</p>`) : `<section class="panel"><header><h3>${esc(l.name)}</h3><button class="btn small" data-league="${esc(l.league_id)}">Open</button></header>
+    <div class="row"><span class="tag">${esc(l.type)}</span>${l.format.map(f => `<span class="tag">${esc(f)}</span>`).join('')}</div>
+    <div class="tiles"><div class="tile"><span>Record</span><b>${esc(l.record || '—')}</b><em>#${l.rank ?? '—'} of ${l.teams}</em></div><div class="tile"><span>Playoffs</span><b>${l.playoff_pct != null ? `${l.playoff_pct}%` : '—'}</b><em>model</em></div></div>
+    ${l.matchup ? `<div class="small">vs <b>${esc(l.matchup.opponent || '—')}</b>: ${fx(l.matchup.my_projected)} – ${fx(l.matchup.opp_projected)} projected</div>` : ''}
+    <div class="small">${l.issues ? `<span class="tag bad">${l.issues} lineup issue${l.issues > 1 ? 's' : ''}</span>` : '<span class="tag good">lineup OK</span>'} ${l.lineup_gain > 0 ? `<span class="tag">+${fx(l.lineup_gain)} available</span>` : ''}</div>
+    ${l.top_waiver ? `<div class="small muted">Best add: ${esc(l.top_waiver.name)} (${esc(l.top_waiver.pos)}), score ${fx(l.top_waiver.score)}</div>` : ''}</section>`).join('')}</div>
+  ${panel('Action queue', ov.action_queue.length ? `<div class="stack">${ov.action_queue.map(a => item(a)).join('')}</div>` : '<p class="muted">Nothing pending.</p>')}
+  ${panel('Rostered by you in one league, available in another', ov.cross_league.length ? `<div class="stack">${ov.cross_league.map(c => `<div class="row">${pcard(c.player, c.player.pos, { metric: 'proj' })}<span class="small muted">Available in <b>${esc(c.available_in)}</b> · you roster him in ${esc(c.rostered_by_you_in)}</span></div>`).join('')}</div>` : '<p class="muted">No useful cross-league pickups right now.</p>')}`;
+}
+function viewMyTeam() {
+  const L = S.league[S.leagueId];
+  if (!L) return sectionErr(`league:${S.leagueId}`) + loading('your roster');
+  const lu = L.lineup;
+  if (!lu) return '<p class="muted">No active week, so there is no lineup to show.</p>';
+  const strength = L.strength;
+  return `<div class="view-title"><h2>${esc(L.me?.team || 'My team')}</h2><span class="muted small">${esc(L.league.name)}</span></div>
+  <div class="grid cols-2">
+    ${panel('Starters', `<div class="stack">${lu.current.map((p, i) => pcard(p, lu.slots[i])).join('')}</div><div class="small muted">Projected ${fx(lu.current_total)}</div>`)}
+    <div class="section">${panel(`Bench (${lu.bench.length})`, `<div class="stack">${lu.bench.map(p => pcard(p, 'BN')).join('') || '<p class="muted">Empty</p>'}</div>`)}
+    ${lu.ir.length ? panel('Injured reserve', `<div class="stack">${lu.ir.map(p => pcard(p, 'IR')).join('')}</div>`) : ''}
+    ${lu.taxi.length ? panel('Taxi squad', `<div class="stack">${lu.taxi.map(p => pcard(p, 'TX')).join('')}</div>`) : ''}
+    ${strength ? panel('Position groups vs league', `<table><thead><tr><th>Pos</th><th class="n">Starters</th><th class="n">Depth</th><th class="n">Players</th></tr></thead><tbody>${Object.entries(strength.by_pos).map(([pos, v]) => `<tr><td><span class="pos ${pos}">${pos}</span> ${strength.strengths.includes(pos) ? '<span class="tag good">strong</span>' : strength.weaknesses.includes(pos) ? '<span class="tag bad">weak</span>' : ''}</td><td class="n">${fx(v.starters)}</td><td class="n">${fx(v.depth)}</td><td class="n">${v.count}</td></tr>`).join('')}</tbody></table><p class="note">Sum of recent per-game averages (your league scoring) for the players you'd start at each position, compared with the league median.</p>`) : ''}
+    ${L.draft_picks.length ? panel('Traded draft picks', `<div class="stack small">${L.draft_picks.map(p => `<div>${esc(p.season)} round ${p.round} (originally ${esc(p.original)}) ${p.own ? '<span class="tag good">you own</span>' : '<span class="tag">traded away</span>'}</div>`).join('')}</div><p class="note">Only picks that changed hands are listed by Sleeper; you also own your own picks unless traded.</p>`) : ''}</div>
+  </div>`;
+}
+function viewStartSit() {
+  const L = S.league[S.leagueId];
+  if (!L) return sectionErr(`league:${S.leagueId}`) + loading('lineups');
+  const lu = L.lineup;
+  if (!lu) return '<p class="muted">No active week.</p>';
+  const v = S.ss.variant;
+  const rec = v === 'optimal' ? lu.optimal : lu.variants[v].starters;
+  const recTotal = v === 'optimal' ? `${fx(lu.optimal_total)} proj` : v === 'safe' ? `${fx(lu.variants.safe.floor_total)} floor · ${fx(lu.variants.safe.proj_total)} proj` : `${fx(lu.variants.upside.ceiling_total)} ceiling · ${fx(lu.variants.upside.proj_total)} proj`;
+  const all = [...lu.current.filter(Boolean), ...lu.bench];
+  const A = all.find(p => p.id === S.ss.cmpA), B = all.find(p => p.id === S.ss.cmpB);
+  return `<div class="view-title"><h2>Start / Sit</h2><span class="muted small">${esc(L.league.name)} · week ${esc(L.season.display_week)}</span></div>
+  ${lu.issues.length ? `<div class="stack">${lu.issues.map(i => `<div class="banner ${i.severity === 'critical' ? 'err' : i.severity === 'important' ? 'warnb' : ''} small"><span class="sev ${i.severity}">${i.severity}</span> ${esc(i.text)}</div>`).join('')}</div>` : ''}
+  <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b>+${fx(lu.gain)}</b><em>${lu.changes.length} change${lu.changes.length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
+  ${lu.changes.length ? panel('Recommended changes', `<div class="stack">${lu.changes.map(c => `<details class="item important"><summary><div><div class="title">Start ${esc(c.start.name)}${c.bench ? ` over ${esc(c.bench.name)}` : ''}</div><div class="meta">+${fx(c.gain)} projected pts${c.start.kickoff ? ` · kickoff ${esc(fmtTime(c.start.kickoff))}` : ''}</div></div><span class="sev important">+${fx(c.gain)}</span></summary>
+    <dl class="body"><dt>${esc(c.start.name)}</dt><dd>${fx(c.start.proj)} proj ${esc(c.start.opp || '')} · avg ${fx(c.start.avg)} · floor ${fx(c.start.floor)} / ceiling ${fx(c.start.ceiling)}${c.start.inj ? ` · ${esc(c.start.inj)}` : ''}</dd>
+    ${c.bench ? `<dt>${esc(c.bench.name)}</dt><dd>${c.bench.bye ? 'On bye' : `${fx(c.bench.proj)} proj ${esc(c.bench.opp || '')}`} · avg ${fx(c.bench.avg)}${c.bench.inj ? ` · ${esc(c.bench.inj)}` : ''}</dd>` : ''}
+    <dt>Deadline</dt><dd>${esc(fmtTime(c.start.kickoff || c.bench?.kickoff))} (player's game lock)</dd><dt>Confidence</dt><dd>${c.gain >= 5 ? 'Clear edge on projections' : 'Small edge; matchup context can override'}</dd><dt>Source</dt><dd>Sleeper projections (unofficial), scored with your league settings</dd></dl></details>`).join('')}</div>`) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
+  <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
+    <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Proj</th><th>Recommended (${esc(v)})</th><th class="n">Proj</th></tr></thead><tbody>
+    ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(c?.proj)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(r?.proj)}</td></tr>`; }).join('')}
+    </tbody></table></div><div class="small muted">Recommended total: ${recTotal}. ${esc(lu.posture_note || '')}</div><p class="note">${esc(lu.variants.note)}</p></section>
+  ${panel('Compare two players', `<div class="row"><select id="cmpA" aria-label="First player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpA ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select><span class="muted">vs</span><select id="cmpB" aria-label="Second player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpB ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select></div>
+    ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Floor (p25)', 'floor'], ['Ceiling (p75)', 'ceiling'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}
+      <tr><td class="muted">Matchup</td><td>${esc(A.bye ? 'BYE' : A.opp || '—')}</td><td>${esc(B.bye ? 'BYE' : B.opp || '—')}</td></tr><tr><td class="muted">Status</td><td>${esc(A.inj || 'Healthy')}${A.locked ? ' · locked' : ''}</td><td>${esc(B.inj || 'Healthy')}${B.locked ? ' · locked' : ''}</td></tr><tr><td class="muted">Last 5</td><td>${(A.last || []).map(x => fx(x)).join(' · ')}</td><td>${(B.last || []).map(x => fx(x)).join(' · ')}</td></tr></tbody></table></div>
+      <div class="small">${(A.proj ?? 0) === (B.proj ?? 0) ? 'Even on projections.' : `<b>${esc((A.proj ?? 0) > (B.proj ?? 0) ? A.name : B.name)}</b> projects ${fx(Math.abs((A.proj ?? 0) - (B.proj ?? 0)))} pts higher.`}</div>` : '<p class="small muted">Pick two players from your roster.</p>'}`)}`;
+}
+function viewWaivers() {
+  const id = S.leagueId, key = `${id}|${S.wPos}`, W = S.waivers[key];
+  if (!W && !S.busy[`w:${key}`]) { S.busy[`w:${key}`] = true; call('gm_waivers', { league_id: id, position: S.wPos || undefined, limit: 25 }).then(d => { S.waivers[key] = d; }).catch(e => { S.errors[`w:${key}`] = e; }).finally(() => { S.busy[`w:${key}`] = false; render(); }); }
+  const L = S.league[id];
+  return `<div class="view-title"><h2>Waiver wire</h2><span class="muted small">${esc(L?.league.name || '')}</span></div>
+  <div class="row"><div class="seg" role="group" aria-label="Position">${['', 'QB', 'RB', 'WR', 'TE', 'K', 'DEF'].map(p => `<button data-wpos="${p}" aria-pressed="${S.wPos === p}">${p || 'All'}</button>`).join('')}</div></div>
+  ${sectionErr(`w:${key}`)}
+  ${W ? `<div class="tiles"><div class="tile"><span>Waiver type</span><b>${esc(W.waiver_type)}</b><em>${W.waiver_priority != null ? `your priority #${W.waiver_priority}` : ''}</em></div>${W.faab ? `<div class="tile"><span>FAAB left</span><b>$${W.faab.remaining}</b><em>of $${W.faab.budget}</em></div>` : ''}<div class="tile"><span>Roster</span><b>${W.roster_count}/${W.roster_limit}</b><em>${W.roster_full ? 'full: adds need a drop' : 'open spot'}</em></div></div>
+  <p class="note">${esc(W.waiver_schedule_note)}</p>
+  ${panel('Best available for your team', W.candidates.length ? `<div class="stack">${W.candidates.map((c, i) => `<details class="item ${i < 2 && c.score >= 4 ? 'important' : ''}"><summary><div><div class="title">Add ${esc(c.player.name)} <span class="pos ${esc(c.player.pos)}">${esc(c.player.pos)}</span> <span class="muted small">${esc(c.player.team || '')}</span> ${injPill(c.player.inj)}</div><div class="meta">${c.drop ? `Drop ${esc(c.drop.name)} · ` : ''}+${fx(c.week_gain)} this week · +${fx(c.ros_gain)}/wk rest of season${c.faab_bid ? ` · FAAB $${c.faab_bid.low}–$${c.faab_bid.high}` : ''}</div></div><span class="sev ${c.score >= 4 ? 'important' : 'info'}">${fx(c.score)}</span></summary>
+    <dl class="body"><dt>Why</dt><dd>${c.reasons.map(esc).join('; ') || '—'}</dd><dt>Player</dt><dd>${fx(c.player.proj)} proj ${esc(c.player.opp || '')} · avg ${fx(c.player.avg)} over ${c.player.games} games · last: ${(c.player.last || []).map(x => fx(x)).join(', ')}</dd>
+    ${c.drop ? `<dt>Drop</dt><dd>${esc(c.drop.name)} (${esc(c.drop.pos)}) · avg ${fx(c.drop.avg)}</dd>` : ''}${c.faab_bid ? `<dt>FAAB</dt><dd>$${c.faab_bid.low}–$${c.faab_bid.high}. ${esc(c.faab_bid.basis)}</dd>` : ''}
+    <dt>Deadline</dt><dd>Your league's next waiver run (see note above)</dd><dt>Actions</dt><dd><button class="btn small" data-player="${esc(c.player.id)}">Research</button> <a class="btn small" href="https://sleeper.com/leagues/${esc(id)}" target="_blank" rel="noopener">Open league in Sleeper</a></dd></dl></details>`).join('')}</div>` : '<p class="muted">No available player improves your lineup right now.</p>')}
+  <p class="note">${esc(W.method)}</p>` : loading('waiver analysis')}`;
+}
+function viewTrade() {
+  const id = S.leagueId, R = S.rosters[id];
+  if (!R && !S.busy[`r:${id}`]) { S.busy[`r:${id}`] = true; call('gm_rosters', { league_id: id }).then(d => { S.rosters[id] = d; }).catch(e => { S.errors[`r:${id}`] = e; }).finally(() => { S.busy[`r:${id}`] = false; render(); }); }
+  const F = S.finder[id];
+  const T = S.trade;
+  const mine = R?.teams.find(t => t.is_me), partner = R?.teams.find(t => t.roster_id === +T.partner);
+  const res = T.result;
+  const pickList = (team, set, side) => `<div class="list-scroll">${team.players.map(p => `<label class="pick"><input type="checkbox" data-tp="${side}" value="${esc(p.id)}" ${set.has(p.id) ? 'checked' : ''}><span class="pos ${esc(p.pos)}">${esc(p.pos)}</span> ${esc(p.name)} <span class="muted small">${esc(p.team || '')} · avg ${fx(p.avg)}</span> ${injPill(p.inj)}</label>`).join('')}</div>`;
+  return `<div class="view-title"><h2>Trade Center</h2><span class="muted small">${esc(S.league[id]?.league.name || '')}</span></div>
+  ${sectionErr(`r:${id}`)}
+  ${R ? `<section class="panel"><header><h3>Trade analyzer</h3><select id="partnerSel" aria-label="Trade partner"><option value="">Choose a trade partner</option>${R.teams.filter(t => !t.is_me).map(t => `<option value="${t.roster_id}" ${+T.partner === t.roster_id ? 'selected' : ''}>${esc(t.team)} (${esc(t.manager)})</option>`).join('')}</select></header>
+    ${partner ? `<div class="grid cols-2"><div class="stack"><b>You give</b>${pickList(mine, T.give, 'give')}</div><div class="stack"><b>You get from ${esc(partner.team)}</b>${pickList(partner, T.get, 'get')}</div></div>
+    <div class="row"><button class="btn primary" data-act="evaltrade" ${(!T.give.size && !T.get.size) || S.busy.trade ? 'disabled' : ''}>${S.busy.trade ? 'Evaluating…' : 'Evaluate trade'}</button><span class="small muted">${T.give.size} out · ${T.get.size} in</span></div>` : '<p class="muted small">Pick a partner, then tick the players on each side.</p>'}
+    ${res?.error ? `<div class="banner err small">${esc(res.error)}</div>` : ''}
+    ${res && !res.error ? `<div class="grid cols-2"><div class="stack"><span class="verdict ${esc(res.verdict)}">${esc(res.verdict.toUpperCase())}</span>${res.reasons.map(r => `<div class="small">${esc(r)}</div>`).join('')}${res.risks.length ? `<div class="small"><b>Risks</b><ul>${res.risks.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}</div>
+      <table><thead><tr><th></th><th class="n">You</th><th class="n">${esc(res.partner.team)}</th></tr></thead><tbody><tr><td>Best lineup (avg/wk) before</td><td class="n">${fx(res.you.ros_before)}</td><td class="n">${fx(res.them.ros_before)}</td></tr><tr><td>After</td><td class="n">${fx(res.you.ros_after)}</td><td class="n">${fx(res.them.ros_after)}</td></tr><tr><td><b>Change</b></td><td class="n"><b>${res.you.ros_delta > 0 ? '+' : ''}${fx(res.you.ros_delta)}</b></td><td class="n"><b>${res.them.ros_delta > 0 ? '+' : ''}${fx(res.them.ros_delta)}</b></td></tr><tr><td>This week (proj)</td><td class="n">${res.you.week_delta != null ? `${res.you.week_delta > 0 ? '+' : ''}${fx(res.you.week_delta)}` : '—'}</td><td class="n">${res.them.week_delta != null ? `${res.them.week_delta > 0 ? '+' : ''}${fx(res.them.week_delta)}` : '—'}</td></tr>
+      ${res.you.forced_drops.length ? `<tr><td colspan="3" class="small muted">You'd need to drop: ${res.you.forced_drops.map(p => esc(p.name)).join(', ')}</td></tr>` : ''}</tbody></table></div><p class="note">${esc(res.method)}</p>` : ''}</section>` : loading('rosters')}
+  <section class="panel"><header><h3>Trade finder</h3><button class="btn small" data-act="finder" ${S.busy[`f:${id}`] ? 'disabled' : ''}>${S.busy[`f:${id}`] ? 'Searching…' : F ? 'Search again' : 'Find trades'}</button></header>
+  ${sectionErr(`f:${id}`)}
+  ${F ? (F.proposals.length ? `<div class="stack">${F.proposals.map((p, i) => `<details class="item"><summary><div><div class="title">Give ${p.give.map(x => esc(x.name)).join(', ')} → get ${p.get.map(x => esc(x.name)).join(', ')}</div><div class="meta">with ${esc(p.partner.team)} · you +${fx(p.your_gain)}/wk · them +${fx(p.their_gain)}/wk · ${esc(p.fairness)}</div></div><span class="sev info">${esc(p.fairness)}</span></summary>
+    <dl class="body"><dt>Why they might</dt><dd>${esc(p.why_they_might)}</dd><dt>Your gain</dt><dd>+${fx(p.your_gain)} pts/wk rest of season; ${p.your_week_delta != null ? `${p.your_week_delta > 0 ? '+' : ''}${fx(p.your_week_delta)} this week` : ''}</dd><dt>Risks</dt><dd>${p.risks.map(esc).join('; ') || 'None flagged'}</dd><dt>Negotiation</dt><dd>${esc(p.negotiation)}</dd><dt></dt><dd><button class="btn small" data-loadtrade="${i}">Load in analyzer</button></dd></dl></details>`).join('')}</div>` : '<p class="muted">No mutually beneficial 1-for-1 trades found.</p>') + `<p class="note">${esc(F.method)}</p>` : '<p class="small muted">Scans every roster for swaps that improve both lineups.</p>'}</section>`;
+}
+function viewResearch() {
+  const R = S.research;
+  const p = R.profile;
+  const lv = p ? (p.leagues.find(l => l.league_id === (R.leagueView || S.leagueId)) || p.leagues[0]) : null;
+  return `<div class="view-title"><h2>Player research</h2></div>
+  <form id="searchForm" class="row"><input id="q" type="search" placeholder="Search any NFL player" value="${esc(R.q)}" style="flex:1;min-width:200px" aria-label="Player name"><button class="btn primary">Search</button></form>
+  ${sectionErr('search')}
+  ${R.results ? panel('Results', R.results.length ? `<div class="stack">${R.results.map(r => `<div class="pc click" data-player="${esc(r.id)}" tabindex="0" role="button"><div class="slot"><span class="pos ${esc(r.pos)}">${esc(r.pos)}</span></div><div class="nm">${esc(r.name)} ${injPill(r.inj)}</div><div class="pts small">${esc(r.team || 'FA')}</div><div class="sub">${r.ownership.map(o => `<span class="tag ${o.status === 'mine' ? 'good' : o.status === 'available' ? '' : ''}">${esc(o.league)}: ${o.status === 'mine' ? 'yours' : o.status === 'available' ? 'available' : esc(o.team)}</span>`).join(' ')}</div></div>`).join('')}</div>` : '<p class="muted">No players match.</p>') : ''}
+  ${sectionErr('profile')}
+  ${p ? `<section class="panel"><header><h3>${esc(p.name)}</h3><span class="row"><span class="pos ${esc(p.pos)}">${esc(p.pos)}</span><span class="chip"><b>${esc(p.team || 'FA')}</b></span>${p.injury ? injPill(p.injury.status) : '<span class="tag good">Healthy</span>'}</span></header>
+    <div class="tiles"><div class="tile"><span>This week</span><b>${fx(lv?.proj)}</b><em>${esc(lv?.bye ? 'BYE' : lv?.opp || '')}</em></div><div class="tile"><span>Recent avg</span><b>${fx(lv?.avg)}</b><em>${lv?.games ?? 0} games</em></div><div class="tile"><span>Floor / ceiling</span><b>${fx(lv?.floor)} / ${fx(lv?.ceiling)}</b><em>p25 / p75</em></div><div class="tile"><span>Age · exp</span><b>${p.age ?? '—'} · ${p.years_exp ?? '—'}</b><em>depth chart #${p.depth_chart_order ?? '—'}</em></div></div>
+    ${p.injury ? `<div class="banner warnb small"><b>${esc(p.injury.status)}</b>${p.injury.body_part ? ` · ${esc(p.injury.body_part)}` : ''}${p.injury.notes ? ` · ${esc(p.injury.notes)}` : ''}. Sleeper news timestamp: ${esc(p.news_updated ? fmtTime(p.news_updated, { month: 'short', day: 'numeric' }) : '—')}</div>` : ''}
+    ${p.leagues.length > 1 ? `<div class="seg" role="group" aria-label="League scoring">${p.leagues.map(l => `<button data-rleague="${esc(l.league_id)}" aria-pressed="${l === lv}">${esc(l.league)}</button>`).join('')}</div>` : ''}
+    ${lv ? `<div class="small">${esc(lv.league)} (${esc(lv.format.join(', '))}): <b>${esc(lv.ownership)}</b></div>${weeklyChart(lv.weekly)}` : ''}
+    <div class="grid cols-2">${p.usage.length ? `<div><h3 style="margin-bottom:6px">Usage</h3><table><thead><tr><th>Wk</th><th class="n">Snap%</th><th class="n">Tgt</th><th class="n">Rush</th><th class="n">Pass att</th></tr></thead><tbody>${p.usage.map(u => `<tr><td>${u.w}</td><td class="n">${u.snp_pct != null ? Math.round(u.snp_pct * 100) : '—'}</td><td class="n">${u.tgt}</td><td class="n">${u.ra}</td><td class="n">${u.pa}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div><h3 style="margin-bottom:6px">Upcoming</h3><table><tbody>${p.upcoming.map(g => `<tr><td>Week ${g.week}</td><td>${esc(g.opp)}</td></tr>`).join('')}${p.bye_week ? `<tr><td colspan="2" class="muted small">Bye: week ${p.bye_week}</td></tr>` : ''}</tbody></table></div></div>
+    <div class="stack"><div class="row"><h3>AI scouting summary</h3>${S.sample ? `<button class="btn small" data-act="scout" ${S.busy.scout ? 'disabled' : ''}>${S.busy.scout ? 'Writing…' : R.scouting ? 'Rewrite' : 'Write summary'}</button>` : '<span class="small muted">Needs Claude access in this view</span>'}</div>${R.scouting ? `<div class="msg">${esc(R.scouting)}</div><p class="note">AI-generated interpretation of the data above. Not a projection.</p>` : ''}</div>
+    <p class="note">${esc(p.notes)}</p></section>` : ''}`;
+}
+function weeklyChart(weekly) {
+  if (!weekly?.length) return '';
+  const vals = weekly.map(w => w.pts), max = Math.max(10, ...vals.filter(v => v != null));
+  const W = 560, H = 140, pad = 26, bw = (W - pad) / weekly.length;
+  const ticks = [0, Math.round(max / 2), Math.round(max)];
+  return `<div class="scroll"><svg viewBox="0 0 ${W} ${H + 20}" width="100%" style="max-width:${W}px" role="img" aria-label="Weekly fantasy points">
+    ${ticks.map(t => `<line x1="${pad}" x2="${W}" y1="${H - (t / max) * (H - 10)}" y2="${H - (t / max) * (H - 10)}" stroke="var(--line)"/><text x="${pad - 4}" y="${H - (t / max) * (H - 10) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${t}</text>`).join('')}
+    ${weekly.map((w, i) => { const v = w.pts; const h = v == null ? 0 : Math.max(1, (Math.max(0, v) / max) * (H - 10)); return `<rect x="${pad + i * bw + 2}" y="${H - h}" width="${bw - 4}" height="${h}" rx="2" fill="${v == null ? 'var(--line)' : i === weekly.length - 1 ? 'var(--accent)' : 'color-mix(in srgb, var(--accent) 55%, transparent)'}"/>${v != null ? `<text x="${pad + i * bw + bw / 2}" y="${H - h - 3}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${Math.round(v)}</text>` : ''}<text x="${pad + i * bw + bw / 2}" y="${H + 14}" text-anchor="middle" font-size="10" fill="var(--muted)">${w.week}</text>`; }).join('')}
+  </svg></div><div class="small muted">Fantasy points by week in this league's scoring. Grey = did not play.</div>`;
+}
+function viewIntel() {
+  const L = S.league[S.leagueId];
+  if (!L) return sectionErr(`league:${S.leagueId}`) + loading('league intelligence');
+  const sc = L.scoring_check, s = L.league.scoring_settings || {};
+  const keyScoring = [['Reception', s.rec], ['Pass TD', s.pass_td], ['Pass yd', s.pass_yd], ['Rush/Rec yd', s.rush_yd], ['INT', s.pass_int], ['TE rec bonus', s.bonus_rec_te], ['Fumble lost', s.fum_lost]].filter(x => x[1] != null && x[1] !== 0);
+  return `<div class="view-title"><h2>League intelligence</h2><span class="muted small">${esc(L.league.name)}</span></div>
+  ${L.strategy ? panel(`Your position: ${esc(L.strategy.label)}`, `<ul class="steps small">${L.strategy.advice.map(a => `<li>${esc(a)}</li>`).join('')}</ul>`) : ''}
+  ${panel('Standings & playoff race', `<div class="scroll"><table><thead><tr><th>#</th><th>Team</th><th class="n">W-L</th><th class="n">PF</th><th class="n">PA</th><th class="n">Playoff %</th><th>Strong</th><th>Weak</th></tr></thead><tbody>${L.standings.map(t => `<tr class="${t.is_me ? 'me' : ''}"><td>${t.rank}</td><td><b>${esc(t.team)}</b><div class="small muted">${esc(t.manager)}</div></td><td class="n">${t.wins}-${t.losses}${t.ties ? `-${t.ties}` : ''}</td><td class="n">${fx(t.pf)}</td><td class="n">${fx(t.pa)}</td><td class="n">${t.playoff_pct != null ? `${t.playoff_pct}%` : '—'}<div class="bar" style="margin-top:3px"><i style="width:${t.playoff_pct || 0}%"></i></div></td><td>${t.strengths.map(p => `<span class="tag good">${p}</span>`).join(' ')}</td><td>${t.weaknesses.map(p => `<span class="tag bad">${p}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table></div>
+    ${L.playoff.available ? `<details class="small"><summary class="muted">Playoff model assumptions (${L.playoff.sims} simulations)</summary><ul>${L.playoff.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ul></details>` : `<p class="note">Playoff odds unavailable: ${esc(L.playoff.reason || '')}</p>`}
+    <p class="note">Teams whose weak spots match your strong spots are your likeliest trade partners; the Trade finder checks this pair by pair.</p>`)}
+  <div class="grid cols-2">
+    ${panel('Recent transactions', L.transactions.length ? `<div class="stack small">${L.transactions.slice(0, 15).map(t => `<div class="${t.involves_me ? 'banner' : ''}" style="padding:${t.involves_me ? '8px 10px' : '0'}"><b>${esc(t.type.replace('_', ' '))}</b> · ${esc(t.teams.join(' ↔ '))} <span class="muted">${esc(fmtTime(new Date(t.created).toISOString(), { month: 'short', day: 'numeric' }))}</span><div>${t.adds.map(a => `<span class="tag good">+ ${esc(a.player)}${a.to && t.type === 'trade' ? ` → ${esc(a.to)}` : ''}</span>`).join(' ')} ${t.drops.map(d => `<span class="tag bad">− ${esc(d.player)}</span>`).join(' ')}${t.faab != null ? ` <span class="tag">$${t.faab}</span>` : ''}</div></div>`).join('')}</div>` : '<p class="muted">No transactions in the last two weeks.</p>')}
+    ${panel('League settings', `<div class="row">${L.league.format.map(f => `<span class="tag">${esc(f)}</span>`).join('')}<span class="tag">${esc(L.league.type)}</span><span class="tag">${esc(L.league.waiver_type)} waivers</span></div>
+      <div class="small">Lineup: ${esc(L.league.roster_positions.join(', '))}</div>
+      <div class="small">Playoffs start week ${L.league.playoff_week_start ?? '—'} · ${L.league.playoff_teams ?? '—'} teams${L.league.trade_deadline ? ` · trade deadline week ${L.league.trade_deadline}` : ''}</div>
+      <table><tbody>${keyScoring.map(([k, v]) => `<tr><td class="muted">${k}</td><td class="n">${v}</td></tr>`).join('')}</tbody></table>
+      ${sc?.available ? `<div class="banner small ${sc.match_rate >= 99 ? '' : 'warnb'}"><b>Scoring check, week ${sc.week}:</b> our calculation matched Sleeper's own points for ${sc.matched} of ${sc.compared} player-games (${sc.match_rate}%).${sc.mismatches.length ? ` Differences: ${sc.mismatches.slice(0, 3).map(m => `${esc(m.player)} ${m.computed} vs ${m.sleeper}`).join('; ')}.` : ''}</div>` : `<p class="note">Scoring check: ${esc(sc?.reason || 'not yet available')}</p>`}`)}
+  </div>`;
+}
+function viewAlerts() {
+  const f = S.alertFilter;
+  const list = (S.alerts || []).filter(a => (f === 'open' ? ['new', 'read'].includes(a.status) && !a.simulated : f === 'test' ? a.simulated : true));
+  return `<div class="view-title"><h2>Alerts</h2><div class="row"><button class="btn small" data-act="simulate" ${S.busy.sim ? 'disabled' : ''}>${S.busy.sim ? 'Running…' : 'Simulate critical event'}</button><button class="btn small" data-act="testnotify" ${S.busy.test ? 'disabled' : ''}>Send test notification</button></div></div>
+  ${S.simResult ? `<div class="banner small">${esc(S.simResult)}</div>` : ''}
+  <div class="seg" role="group" aria-label="Filter alerts">${[['open', 'Open'], ['all', 'History'], ['test', 'Test alerts']].map(([k, l]) => `<button data-afilter="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}</div>
+  ${sectionErr('alerts')}
+  ${S.alerts ? (list.length ? `<div class="stack">${list.map(a => item(a, `<div class="row" style="padding:0 12px 12px"><span class="small muted">Status: <b>${esc(a.status)}</b> · ${esc(fmtTime(a.created_at, { month: 'short', day: 'numeric' }))} · notification: ${esc(a.notify_state || 'pending')}</span><span class="spacer" style="flex:1"></span>${['read', 'acknowledged', 'completed', 'dismissed'].map(s => `<button class="btn small" data-alert="${esc(a.id)}" data-astatus="${s}" ${a.status === s ? 'disabled' : ''}>${s === 'read' ? 'Mark read' : s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`)).join('')}</div>` : '<p class="muted">No alerts here.</p>') : loading('alerts')}
+  <p class="note">Statuses are your own bookkeeping. Marking an alert completed does not mean anything changed in Sleeper; the next refresh checks your real lineup and roster.</p>`;
+}
+function viewSettings() {
+  const st = S.status;
+  if (!st) return loading('settings');
+  const s = st.settings;
+  let zones = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'UTC'];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch {}
+  const tog = (id, label, on) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
+  return `<div class="view-title"><h2>Settings</h2></div>
+  <form id="settingsForm" class="section">
+  ${panel('Account', `<div class="small">Sleeper user: <b>${esc(st.user?.display_name || st.user?.username || '—')}</b> (${esc(st.user?.username || '')}) · ${st.leagues.length} leagues in ${esc(st.season?.season || '')}</div>
+    <div class="row"><input id="newUser" type="text" placeholder="Change Sleeper username" aria-label="Sleeper username"><button type="button" class="btn small" data-act="resetup">Re-run discovery</button><button type="button" class="btn small" data-act="fullrefresh" ${S.busy.refresh ? 'disabled' : ''}>Full rebuild (stats & history)</button></div>`)}
+  ${panel('Schedule & delivery', `<div class="form"><label for="tzSel">Time zone<select id="tzSel">${zones.map(z => `<option ${z === s.timezone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
+    <label for="bt">Daily briefing time<input id="bt" type="time" value="${esc(s.briefing_time)}"></label><label for="qs">Quiet hours start<input id="qs" type="time" value="${esc(s.quiet_start)}"></label><label for="qe">Quiet hours end<input id="qe" type="time" value="${esc(s.quiet_end)}"></label>
+    <label for="ivL">League refresh (min)<input id="ivL" type="number" min="15" max="1440" step="15" value="${s.intervals.league_minutes}"></label><label for="ivI">Injury/projection check (min)<input id="ivI" type="number" min="15" max="1440" step="15" value="${s.intervals.injury_minutes}"></label><label for="ivG">Game-window checks (min)<input id="ivG" type="number" min="15" max="240" step="15" value="${s.intervals.gameday_minutes}"></label>
+    <label for="thL">Lineup alert threshold (pts)<input id="thL" type="number" min="0.5" step="0.5" value="${s.lineup_alert_threshold}"></label><label for="thW">Waiver alert threshold (score)<input id="thW" type="number" min="1" step="0.5" value="${s.waiver_alert_threshold}"></label></div>
+    <p class="note">Checks run every 15 minutes on the server; game windows run from 3 hours before each kickoff to 4 hours after. Critical alerts ignore quiet hours; important ones wait for the morning briefing.</p>`)}
+  ${panel('Alert types', `<div class="row">${tog('enEmail', 'Email notifications', s.email_enabled)}${tog('sevC', 'Critical alerts', s.severities.critical)}${tog('sevI', 'Important alerts', s.severities.important)}</div>
+    <div class="row">${['injury', 'lineup', 'waiver', 'transaction'].map(c => tog(`cat_${c}`, c[0].toUpperCase() + c.slice(1), s.categories[c] !== false)).join('')}</div>
+    <div class="stack">${st.leagues.map(l => { const p = s.league_prefs[l.league_id] || {}; return `<div class="row small"><b style="min-width:180px">${esc(l.name)}</b>${tog(`lm_${l.league_id}`, 'Mute', p.muted)}${tog(`lc_${l.league_id}`, 'Critical', p.critical !== false)}${tog(`li_${l.league_id}`, 'Important', p.important !== false)}</div>`; }).join('')}</div>`)}
+  <div class="row"><button class="btn primary" ${S.busy.save ? 'disabled' : ''}>${S.busy.save ? 'Saving…' : 'Save settings'}</button>${S.saveMsg ? `<span class="small muted">${esc(S.saveMsg)}</span>` : ''}</div>
+  </form>
+  <div class="grid cols-2">
+  ${panel('Notification channels', `${st.channels.map(c => `<div class="small">${esc(c.name)}: ${c.enabled ? '<span class="tag good">configured</span>' : `<span class="tag">off</span> <span class="muted">needs ${esc(c.missing.join(', '))} (server secrets)</span>`}</div>`).join('')}
+    <div class="row"><button class="btn small" data-act="testnotify" ${S.busy.test ? 'disabled' : ''}>Send test notification</button><button class="btn small" data-act="sendbriefing" ${S.busy.sendb ? 'disabled' : ''}>Email today's briefing now</button></div>${S.testMsg ? `<div class="small">${esc(S.testMsg)}</div>` : ''}
+    <table><thead><tr><th>Recent deliveries</th><th></th><th></th></tr></thead><tbody>${st.recent_deliveries.map(d => `<tr><td>${esc(d.kind)} · ${esc(d.channel)}</td><td>${d.ok ? '<span class="tag good">sent</span>' : `<span class="tag bad">failed</span>`}</td><td class="small muted">${esc(fmtTime(d.attempted_at, { month: 'short', day: 'numeric' }))}${d.ok ? '' : ` · ${esc((d.detail || '').slice(0, 80))}`}</td></tr>`).join('') || '<tr><td class="muted" colspan="3">None yet</td></tr>'}</tbody></table>`)}
+  ${panel('Refresh history', `<div class="scroll"><table><thead><tr><th>Job</th><th>When</th><th>Result</th></tr></thead><tbody>${st.refresh_history.map(h => { let d = {}; try { d = JSON.parse(h.detail || '{}'); } catch {} const failed = d.failed || d.refresh?.failed || []; return `<tr><td>${esc(h.job)} <span class="muted small">${esc(h.trigger)}</span></td><td class="small">${esc(fmtTime(h.started_at, { month: 'short', day: 'numeric' }))}</td><td>${h.ok === 1 ? '<span class="tag good">ok</span>' : h.ok === 0 ? `<span class="tag bad">partial</span> <span class="small muted">${esc(failed.map(f => `${f.step}: ${f.error}`).join('; ').slice(0, 140))}</span>` : '<span class="tag">running</span>'}</td></tr>`; }).join('')}</tbody></table></div>`)}
+  </div>
+  ${panel('Data sources', `<table><tbody>${Object.values(st.sources).map(x => `<tr><td>${esc(x.name)}</td><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url.replace('https://', ''))}</a></td></tr>`).join('')}</tbody></table>
+    <div class="small muted">Stored data: ${st.data_freshness.filter(f => !f.k.includes('#')).map(f => `${esc(f.k)} ${esc(ago(f.updated_at))}`).join(' · ')}</div>`)}`;
+}
+
+// ---------- render ----------
+function render() {
+  renderNav(); renderTop();
+  const view = currentView();
+  let html;
+  if (S.conn !== 'ok' && !S.status) html = connectionScreen();
+  else if (!S.status) html = sectionErr('status') + loading('your GM');
+  else if (!S.status.configured) html = setupScreen();
+  else if (!S.leagueId && view !== 'gm-settings') html = `<div class="banner warnb">No NFL leagues found for ${esc(S.status.user?.username || 'this user')} in ${esc(S.status.season?.season || 'this season')}. Check the username in Settings.</div>`;
+  else html = ({ dashboard: viewDashboard, 'all-leagues': viewAll, 'my-team': viewMyTeam, 'start-sit': viewStartSit, waivers: viewWaivers, 'trade-center': viewTrade, 'player-research': viewResearch, 'league-intel': viewIntel, alerts: viewAlerts, 'gm-settings': viewSettings }[view])();
+  const focus = document.activeElement?.id;
+  const open = [...document.querySelectorAll('#view details[open] summary')].map(s => s.textContent);
+  $('#view').innerHTML = html;
+  document.querySelectorAll('#view details summary').forEach(s => { if (open.includes(s.textContent)) s.parentElement.open = true; });
+  if (focus && document.getElementById(focus) && !['INPUT', 'TEXTAREA'].includes(document.getElementById(focus).tagName)) document.getElementById(focus).focus?.();
+  if (S.lastRefreshResult) {
+    const r = S.lastRefreshResult;
+    const msg = r.error ? `Refresh failed: ${r.error}` : r.failed?.length ? `Refreshed with ${r.failed.length} problem(s): ${r.failed.map(f => f.step).join(', ')}. Previous data kept where a source failed.` : 'Refreshed from Sleeper just now.';
+    $('#view').insertAdjacentHTML('afterbegin', `<div class="banner ${r.error ? 'err' : r.failed?.length ? 'warnb' : ''} small">${esc(msg)}</div>`);
+  }
+}
+
+// ---------- events ----------
+window.addEventListener('hashchange', () => { S.lastRefreshResult = null; render(); window.scrollTo(0, 0); });
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'leagueSel') setLeague(t.value);
+  if (t.id === 'partnerSel') { S.trade = { partner: t.value, give: new Set(), get: new Set(), result: null }; render(); }
+  if (t.dataset.tp) { const set = t.dataset.tp === 'give' ? S.trade.give : S.trade.get; t.checked ? set.add(t.value) : set.delete(t.value); S.trade.result = null; render(); }
+  if (t.id === 'cmpA' || t.id === 'cmpB') { S.ss[t.id] = t.value; render(); }
+});
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.id === 'setupForm') {
+    const u = $('#username').value.trim(); if (!u) return;
+    S.busy.setup = true; S.setupErr = null; render();
+    try { await act('gm_setup', { username: u }); await S.mcp.invalidate(SERVER).catch(() => {}); S.overview = null; loadAlerts(); }
+    catch (err) { S.setupErr = errText(err); }
+    S.busy.setup = false; render();
+  }
+  if (f.id === 'searchForm') {
+    S.research.q = $('#q').value.trim(); if (!S.research.q) return;
+    try { S.research.results = (await call('gm_player_search', { query: S.research.q })).results; S.errors.search = null; } catch (err) { S.errors.search = err; }
+    render();
+  }
+  if (f.id === 'settingsForm') {
+    const st = S.status, v = id => document.getElementById(id), patch = {
+      timezone: v('tzSel').value, briefing_time: v('bt').value, quiet_start: v('qs').value, quiet_end: v('qe').value, email_enabled: v('enEmail').checked,
+      severities: { critical: v('sevC').checked, important: v('sevI').checked },
+      categories: Object.fromEntries(['injury', 'lineup', 'waiver', 'transaction'].map(c => [c, v(`cat_${c}`).checked])),
+      intervals: { league_minutes: +v('ivL').value, injury_minutes: +v('ivI').value, gameday_minutes: +v('ivG').value },
+      lineup_alert_threshold: +v('thL').value, waiver_alert_threshold: +v('thW').value,
+      league_prefs: Object.fromEntries(st.leagues.map(l => [l.league_id, { muted: v(`lm_${l.league_id}`).checked, critical: v(`lc_${l.league_id}`).checked, important: v(`li_${l.league_id}`).checked }])),
+    };
+    S.busy.save = true; render();
+    try { const next = await act('gm_settings_update', patch); S.status = { ...S.status, settings: next }; S.saveMsg = 'Saved.'; await S.mcp.invalidate(SERVER, 'gm_status').catch(() => {}); }
+    catch (err) { S.saveMsg = errText(err); }
+    S.busy.save = false; render();
+  }
+});
+async function openPlayer(id) {
+  location.hash = 'player-research';
+  S.research.profile = null; S.research.scouting = null; S.research.leagueView = S.leagueId; render();
+  try { S.research.profile = await call('gm_player', { player_id: id }); S.errors.profile = null; } catch (err) { S.errors.profile = err; }
+  render();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset?.player && e.target.classList.contains('click')) openPlayer(e.target.dataset.player); });
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button, [data-player], a');
+  if (!t) return;
+  if (t.dataset.player && !t.closest('label')) { e.preventDefault(); return openPlayer(t.dataset.player); }
+  if (t.dataset.league) { setLeague(t.dataset.league); location.hash = 'dashboard'; return; }
+  if (t.dataset.variant) { S.ss.variant = t.dataset.variant; return render(); }
+  if (t.dataset.wpos !== undefined) { S.wPos = t.dataset.wpos; return render(); }
+  if (t.dataset.afilter) { S.alertFilter = t.dataset.afilter; return render(); }
+  if (t.dataset.rleague) { S.research.leagueView = t.dataset.rleague; return render(); }
+  if (t.dataset.alert) {
+    t.disabled = true;
+    try { await act('gm_alert_update', { id: t.dataset.alert, status: t.dataset.astatus }); const a = S.alerts.find(x => x.id === t.dataset.alert); if (a) a.status = t.dataset.astatus; } catch (err) { alertErr(err); }
+    return render();
+  }
+  if (t.dataset.loadtrade !== undefined) {
+    const p = S.finder[S.leagueId].proposals[+t.dataset.loadtrade];
+    S.trade = { partner: String(p.partner.roster_id), give: new Set(p.give.map(x => x.id)), get: new Set(p.get.map(x => x.id)), result: null };
+    window.scrollTo(0, 0); return render();
+  }
+  const a = t.dataset.act;
+  if (!a) return;
+  if (a === 'refresh') return refreshNow(false);
+  if (a === 'fullrefresh') return refreshNow(true);
+  if (a === 'briefing') { try { S.briefing = await call('gm_briefing', S.briefing ? { regenerate: true } : {}, { fresh: true }); } catch (err) { S.errors.briefing = err; } return render(); }
+  if (a === 'evaltrade') {
+    S.busy.trade = true; render();
+    try { S.trade.result = await call('gm_trade_evaluate', { league_id: S.leagueId, partner_roster_id: +S.trade.partner, give: [...S.trade.give], get: [...S.trade.get] }); }
+    catch (err) { S.trade.result = { error: errText(err) }; }
+    S.busy.trade = false; return render();
+  }
+  if (a === 'finder') {
+    const k = `f:${S.leagueId}`; S.busy[k] = true; render();
+    try { S.finder[S.leagueId] = await call('gm_trade_finder', { league_id: S.leagueId }, { fresh: true }); S.errors[k] = null; } catch (err) { S.errors[k] = err; }
+    S.busy[k] = false; return render();
+  }
+  if (a === 'simulate') {
+    S.busy.sim = true; render();
+    try { const r = await act('gm_simulate_event', { league_id: S.leagueId }); S.simResult = `Simulated: ${r.simulated_player.name} ruled Out in ${r.league}. Alerts created: ${r.created}, duplicates suppressed: ${r.suppressed}, notifications sent: ${r.notified?.sent ?? 0}${r.notified?.state && r.notified.state !== 'sent' ? ` (${r.notified.state})` : ''}.`; }
+    catch (err) { S.simResult = errText(err); }
+    S.busy.sim = false; await loadAlerts(); S.alertFilter = 'test'; return render();
+  }
+  if (a === 'testnotify') {
+    S.busy.test = true; render();
+    try { const r = await act('gm_test_notification'); S.testMsg = r.delivered ? `Delivered via ${r.results.filter(x => x.ok).map(x => x.channel).join(', ')}.` : `Not delivered: ${r.reason || r.results.map(x => x.detail).join('; ')}`; }
+    catch (err) { S.testMsg = errText(err); }
+    S.simResult = S.testMsg; S.busy.test = false; return render();
+  }
+  if (a === 'sendbriefing') {
+    S.busy.sendb = true; render();
+    try { const r = await act('gm_send_briefing'); S.testMsg = r.emailed ? `Briefing for ${r.local_date} emailed.` : `Briefing built but not emailed: ${r.reason || JSON.stringify(r.detail || '')}`; } catch (err) { S.testMsg = errText(err); }
+    S.busy.sendb = false; return render();
+  }
+  if (a === 'resetup') {
+    const u = $('#newUser').value.trim(); if (!u) return;
+    S.busy.refresh = true; render();
+    try { await act('gm_setup', { username: u }); await S.mcp.invalidate(SERVER).catch(() => {}); S.saveMsg = `Connected ${u}.`; } catch (err) { S.saveMsg = errText(err); }
+    S.busy.refresh = false; return render();
+  }
+  if (a === 'scout') return scout();
+});
+function alertErr(err) { S.simResult = errText(err); }
+
+// ---------- Claude-powered features ----------
+const RULES = `You are the user's fantasy football general manager for their Sleeper leagues.
+Rules: Use the tools to get current, league-specific data before answering; never rely on generic rankings when league data exists.
+Label what is a verified fact (Sleeper league data), an external projection (Sleeper's unofficial projections), and your own judgement. Never invent statistics, win probabilities or confidence percentages; quote only numbers the tools return, and say when data is missing or stale (check timestamps).
+You are advisory only: you cannot and must not claim to set lineups, add/drop, claim or trade. Tell the user what to do in Sleeper.
+Be concise and action-first. Use plain text with short lists. Mention the source and its timestamp for consequential advice.`;
+function compact(o, depth = 0) {
+  if (Array.isArray(o)) return o.slice(0, 25).map(x => compact(x, depth + 1));
+  if (o && typeof o === 'object') { const out = {}; for (const [k, v] of Object.entries(o)) { if (['scoring_settings', 'roster_positions', 'opp_starters', 'raw_slots', 'usage', 'sources', 'last'].includes(k) && depth > 0) continue; out[k] = compact(v, depth + 1); } return out; }
+  return typeof o === 'number' ? Math.round(o * 10) / 10 : o;
+}
+const shrink = (o, n = 14000) => { const s = JSON.stringify(compact(o)); return s.length > n ? s.slice(0, n) + '…(truncated)' : s; };
+const AI_TOOLS = () => [
+  { name: 'get_status', description: 'Connected leagues (ids, names), NFL week, last refresh time, settings.', inputSchema: { type: 'object', properties: {} }, execute: async () => { const s = await call('gm_status'); return shrink({ leagues: s.leagues, season: s.season, last_success: s.last_success, last_refresh: s.last_refresh?.failed, timezone: s.settings.timezone }); } },
+  { name: 'get_overview', description: 'All leagues: records, matchups, issues, merged action queue, cross-league pickups.', inputSchema: { type: 'object', properties: {} }, execute: async () => shrink(await call('gm_overview')) },
+  { name: 'get_league', description: 'One league: lineup current vs optimal, issues, matchup, standings, playoff odds, strategy, top waivers, transactions.', inputSchema: { type: 'object', properties: { league_id: { type: 'string' } }, required: ['league_id'] }, execute: async ({ league_id }) => shrink(await call('gm_league', { league_id })) },
+  { name: 'get_waivers', description: 'Ranked available players for my team in a league.', inputSchema: { type: 'object', properties: { league_id: { type: 'string' }, position: { type: 'string' } }, required: ['league_id'] }, execute: async a => shrink(await call('gm_waivers', { league_id: a.league_id, position: a.position || undefined, limit: 12 })) },
+  { name: 'get_rosters', description: 'All rosters in a league (player ids for trades).', inputSchema: { type: 'object', properties: { league_id: { type: 'string' } }, required: ['league_id'] }, execute: async ({ league_id }) => shrink(await call('gm_rosters', { league_id }), 16000) },
+  { name: 'evaluate_trade', description: 'Evaluate a trade by player ids.', inputSchema: { type: 'object', properties: { league_id: { type: 'string' }, partner_roster_id: { type: 'integer' }, give: { type: 'array', items: { type: 'string' } }, get: { type: 'array', items: { type: 'string' } } }, required: ['league_id', 'partner_roster_id', 'give', 'get'] }, execute: async a => shrink(await call('gm_trade_evaluate', a)) },
+  { name: 'find_trades', description: 'Mutually beneficial trade ideas in a league.', inputSchema: { type: 'object', properties: { league_id: { type: 'string' } }, required: ['league_id'] }, execute: async ({ league_id }) => shrink(await call('gm_trade_finder', { league_id })) },
+  { name: 'search_players', description: 'Find players by name with ownership per league.', inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, execute: async ({ query }) => shrink(await call('gm_player_search', { query })) },
+  { name: 'get_player', description: 'Player profile by id: per-league scoring log, projection, usage, schedule, injury.', inputSchema: { type: 'object', properties: { player_id: { type: 'string' } }, required: ['player_id'] }, execute: async ({ player_id }) => shrink(await call('gm_player', { player_id })) },
+  { name: 'get_alerts', description: 'Recent alerts (what changed).', inputSchema: { type: 'object', properties: {} }, execute: async () => shrink((await call('gm_alerts', { status: 'all', limit: 25, include_simulated: false })).alerts) },
+  { name: 'refresh_data', description: 'Pull fresh data from Sleeper now. Use when last refresh is older than ~2 hours or the user asks about something that just happened.', inputSchema: { type: 'object', properties: {} }, execute: async () => { const r = await act('gm_refresh'); await S.mcp.invalidate(SERVER).catch(() => {}); return shrink({ at: r.at, failed: r.failed }); } },
+];
+function renderChat() {
+  const sugg = ['What should I do to improve my teams this week?', 'Who should I start in my flex?', 'Which of my teams needs the most attention?', 'What changed since yesterday?', 'Best waiver pickups?', 'How should I prepare for the fantasy playoffs?'];
+  $('#chat').innerHTML = S.chat.length ? S.chat.map(m => `<div class="msg ${m.role === 'user' ? 'me' : ''}">${esc(m.content)}</div>`).join('') : `<p class="small muted">Ask about your teams. Answers use your live league data through your backend.</p><div class="sugg">${sugg.map(s => `<button class="btn small" data-sugg="${esc(s)}">${esc(s)}</button>`).join('')}</div>`;
+  $('#chat').scrollTop = 1e9;
+}
+async function ask(q) {
+  if (!S.sample || !q) return;
+  S.chat.push({ role: 'user', content: q }, { role: 'assistant', content: 'Thinking…' });
+  renderChat(); $('#askSend').disabled = true;
+  const ctx = `Current league in view: ${S.leagueId} (${S.league[S.leagueId]?.league.name || ''}). Today: ${new Date().toISOString()}. User time zone: ${tz()}.`;
+  const msgs = S.chat.slice(0, -1).map((m, i) => ({ role: m.role, content: i === 0 ? `${RULES}\n${ctx}\n\n${m.content}` : m.content }));
+  try {
+    const r = await S.sample(msgs, { tools: AI_TOOLS(), cache: false, onText: ({ text }) => { S.chat[S.chat.length - 1].content = text; renderChat(); } });
+    S.chat[S.chat.length - 1].content = r.text || '(no answer)';
+  } catch (err) {
+    S.chat[S.chat.length - 1].content = err?.code === 'rate_limited' ? 'Claude is rate-limited right now. Try again in a minute.' : err?.code === 'not_granted' ? 'Claude access was not granted for this page.' : `Could not answer: ${err?.message || err}`;
+  }
+  $('#askSend').disabled = false; renderChat();
+}
+async function scout() {
+  const p = S.research.profile; if (!p || !S.sample) return;
+  S.busy.scout = true; S.research.scouting = ''; render();
+  const prompt = `${RULES}\nWrite a short scouting summary (5-7 sentences, then one line "Verdict for my teams: ...") for this player using ONLY the data below. Separate facts from interpretation. Mention his value in each of my leagues given ownership.\n\n${shrink(p, 9000)}`;
+  try { const r = await S.sample(prompt, { cache: false, onText: ({ text }) => { S.research.scouting = text; render(); } }); S.research.scouting = r.text; }
+  catch (err) { S.research.scouting = `Could not write a summary: ${err?.message || err?.code}`; }
+  S.busy.scout = false; render();
+}
+$('#askBtn').addEventListener('click', () => { $('#drawer').classList.add('open'); renderChat(); $('#askInput').focus(); });
+$('#closeDrawer').addEventListener('click', () => $('#drawer').classList.remove('open'));
+$('#askForm').addEventListener('submit', e => { e.preventDefault(); e.stopPropagation(); const q = $('#askInput').value.trim(); $('#askInput').value = ''; ask(q); });
+$('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit(); } });
+$('#chat').addEventListener('click', e => { const b = e.target.closest('[data-sugg]'); if (b) ask(b.dataset.sugg); });
+
+boot();
+</script>
+</body>
+</html>

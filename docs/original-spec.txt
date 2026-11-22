@@ -1,0 +1,659 @@
+Build Fantasy Football GM — My Proactive Sleeper Fantasy Advisor
+
+Project overview
+
+Build a sophisticated, fully functional fantasy football management application called Fantasy Football GM using Claude Artifacts and supporting external services where necessary.
+
+The application should act as my personal fantasy football general manager across all my Sleeper leagues.
+
+I want the system to proactively research, monitor, analyze, and recommend actions to improve my fantasy teams.
+
+Core principle: The application provides intelligence and recommendations. I execute all lineup changes, waiver claims, drops, and trades manually in Sleeper.
+
+My priorities, in order, are:
+
+1. Accurate, live league-specific information.
+2. Actionable recommendations based on my actual teams.
+3. Reliable daily updates.
+4. Proactive, time-sensitive notifications.
+5. An excellent interactive dashboard.
+6. Advanced analysis that adapts to my league formats and competitive situations.
+
+I want a functional application, not a static mockup.
+
+1. Technical architecture
+
+Use Claude Artifacts as the primary interactive dashboard.
+
+Use the official Sleeper API as the main source of fantasy league data.
+
+Official documentation:
+https://docs.sleeper.com/
+
+Implement a lightweight companion backend if required for scheduled updates and proactive notifications.
+
+Preferred architecture:
+
+* Frontend: Claude Artifact.
+* Backend: Cloudflare Workers, if compatible.
+* Scheduling: Cloudflare Cron Triggers.
+* Database: Cloudflare D1.
+* Notifications: Resend email integration.
+* Analysis: Claude AI, combined with deterministic calculations and verified external data.
+
+These are preferred technologies, not rigid requirements. Investigate compatibility before implementation.
+
+Use Claude Artifacts’ native capabilities where practical to minimize complexity.
+
+The backend must continue operating independently when my browser, Claude conversation, or Artifact is closed.
+
+Use secure server-side environment variables for all API keys and notification credentials.
+
+Ensure that the frontend can securely retrieve data and analysis from the backend. Verify supported cross-origin requests, authentication, and integration methods. If direct API access is restricted, implement a supported connector or alternative interface.
+
+Do not falsely claim that background tasks work unless they are deployed and successfully tested.
+
+2. Sleeper account and league integration
+
+During setup, ask me for my Sleeper username.
+
+Automatically discover all my NFL fantasy leagues for the selected season.
+
+For each league, retrieve:
+
+* League name, ID, and format.
+* My team and roster.
+* Every league member and their team.
+* Current roster ownership.
+* Starting lineup and bench.
+* League scoring settings.
+* Roster requirements.
+* Standings and records.
+* Current and upcoming matchups.
+* League transactions.
+* Waiver settings.
+* Available players.
+* Playoff rules and schedules.
+* Relevant draft pick information.
+
+Support PPR, half-PPR, standard, superflex, custom scoring, keeper, and dynasty formats where possible.
+
+Never mix ownership, availability, scoring, or player recommendations between leagues.
+
+Add a global league selector and an optional All Leagues overview.
+
+The application must detect the correct NFL season and week, including postseason and offseason behavior.
+
+3. Daily fantasy GM briefing
+
+Automatically generate a daily briefing across all connected leagues.
+
+Default delivery: approximately 7:00 AM America/New_York.
+
+Allow changing the time and timezone in settings.
+
+The briefing should contain:
+
+Executive summary
+
+Provide a concise overview of my fantasy situation.
+
+Example:
+
+“Three leagues monitored. Two lineup decisions need attention, one high-value waiver opportunity was detected, and no critical injury alerts are outstanding.”
+
+Action Required
+
+List specific actions I should consider taking.
+
+Examples:
+
+* Replace an injured starter.
+* Pick up an available breakout candidate.
+* Drop a low-value bench player.
+* Consider a trade with another manager.
+* Reevaluate a close starting lineup decision.
+
+Rank actions by importance and urgency.
+
+Start/Sit Recommendations
+
+Recommend meaningful lineup changes with:
+
+* Current starter.
+* Suggested replacement.
+* Expected fantasy points difference.
+* Supporting matchup and usage information.
+* Confidence assessment.
+* Deadline.
+
+Only highlight recommendations that materially improve the lineup or mitigate meaningful risk.
+
+Waiver Opportunities
+
+Identify the best available players in each league.
+
+Include suggested drops and FAAB recommendations when applicable.
+
+Trade Opportunities
+
+Identify realistic trade opportunities based on each league’s rosters and needs.
+
+Injury and News Updates
+
+Summarize significant changes involving my roster and high-value available players.
+
+Strategic Outlook
+
+Evaluate my immediate and rest-of-season outlook, including playoff implications.
+
+Keep the daily briefing concise and action-oriented. Provide deeper analysis when I expand a recommendation.
+
+4. Proactive monitoring and alerts
+
+Build an automated monitoring system that checks for important events independently of the dashboard.
+
+Use configurable recurring checks.
+
+Default monitoring:
+
+* Daily comprehensive analysis.
+* Periodic roster and transaction checks.
+* More frequent injury and availability checks before NFL kickoff windows.
+* Increased attention to Thursday, Sunday, and Monday games.
+* Additional monitoring near league-specific waiver deadlines.
+
+Do not claim real-time monitoring unless the underlying providers genuinely support it.
+
+Critical alerts
+
+Send urgent notifications when:
+
+* A starting player is ruled out.
+* A starter’s status creates a serious lineup risk near kickoff.
+* A lineup position is unexpectedly empty.
+* A high-impact replacement is needed before a deadline.
+* A meaningful time-sensitive event requires immediate attention.
+
+Important alerts
+
+Notify me when:
+
+* A valuable player becomes available on waivers.
+* An injury creates a major opportunity for a player I could add.
+* A significant starting-lineup recommendation changes.
+* An important player experiences a substantial usage or role change.
+* A major trade or league transaction creates a new opportunity.
+
+Informational updates
+
+Include less urgent observations in the daily digest, rather than sending separate messages.
+
+Alert format
+
+Every alert should contain:
+
+1. League name.
+2. Player or event involved.
+3. What changed.
+4. Why it matters for my team.
+5. Recommended action.
+6. Deadline, if applicable.
+7. Relevant source and update timestamp.
+8. Link to the dashboard or relevant Sleeper page, when a verified link is available.
+
+Alert intelligence
+
+Prevent notification fatigue.
+
+* Deduplicate repeated alerts.
+* Do not repeatedly notify me about an unchanged injury.
+* Notify again if the situation materially worsens.
+* Suppress irrelevant alerts.
+* Respect quiet hours for noncritical alerts.
+* Prioritize information affecting my actual teams.
+* Allow enabling or disabling alert categories.
+* Support per-league notification preferences.
+
+Keep an alert history inside the application.
+
+Allow marking alerts as read, dismissed, acknowledged, or completed.
+
+These statuses should never imply a transaction occurred on Sleeper unless current Sleeper data independently confirms it.
+
+5. Start/Sit lineup optimizer
+
+Create a dedicated page showing my current lineup alongside an optimized recommendation.
+
+Account for:
+
+* Exact league scoring settings.
+* Eligible roster positions.
+* Weekly fantasy projections.
+* Player injuries.
+* Opponent matchups.
+* Recent usage trends.
+* Fantasy points floor and ceiling where supportable.
+* Expected game conditions.
+* NFL kickoff times.
+* Bye weeks.
+* Locked players.
+* Flex and superflex eligibility.
+
+Provide:
+
+* Recommended optimal lineup.
+* Current lineup.
+* Estimated projected points improvement.
+* Explanation of changes.
+* Safe versus high-upside alternatives.
+
+Consider whether I am favored or projected to lose when discussing lineup risk.
+
+Never claim that a higher-variance lineup necessarily maximizes win probability without a defensible model.
+
+Allow player-by-player comparison.
+
+6. Waiver wire intelligence
+
+Compare all players against current league rosters to identify actual free agents.
+
+Rank available players by their value specifically to my team.
+
+Consider:
+
+* Player opportunity and usage.
+* Expected fantasy production.
+* Positional needs.
+* Injury replacements.
+* Upcoming schedules.
+* Rest-of-season upside.
+* League depth.
+* My bench construction.
+* Roster eligibility.
+* FAAB budget.
+* Waiver timing.
+
+For every recommended acquisition, include:
+
+* Player to acquire.
+* Player to drop, if necessary.
+* Reason for the recommendation.
+* Expected short- and long-term benefit.
+* Suggested FAAB bid or priority, if applicable.
+* Relevant deadline.
+
+Prioritize substantial roster improvements over speculative transactions.
+
+7. Trade Center
+
+Build two tools.
+
+Trade Analyzer
+
+Allow me to manually construct trades and evaluate them.
+
+Consider:
+
+* Players and picks exchanged.
+* League scoring.
+* Starting lineup improvement.
+* Roster depth.
+* Positional scarcity.
+* Rest-of-season projections.
+* Dynasty or keeper value, if applicable.
+* Schedule and playoff implications.
+* Risk and uncertainty.
+
+Return an Accept, Negotiate, or Decline recommendation with supporting reasoning.
+
+Trade Finder
+
+Analyze other league rosters to discover realistic opportunities.
+
+Identify managers whose roster needs complement mine.
+
+Propose trades that might plausibly benefit both sides.
+
+Include:
+
+* Trading partner.
+* Players exchanged.
+* Why the other manager might consider the offer.
+* My projected team improvement.
+* Fairness assessment.
+* Risks.
+* Suggested negotiation alternatives.
+
+Do not treat theoretical player value as proof that a manager would accept an offer.
+
+8. Player Research Center
+
+Create a searchable player database with current NFL and fantasy information.
+
+Each player profile should show:
+
+* Team and position.
+* Current status.
+* Recent production.
+* Season statistics.
+* Relevant usage metrics.
+* Upcoming schedule.
+* Weekly projections.
+* Rest-of-season outlook.
+* Injury updates.
+* News and analysis.
+
+Provide an AI-generated scouting summary.
+
+Allow comparisons between players across teams and leagues.
+
+Use legitimate external sources, with attribution.
+
+Do not fabricate advanced metrics or paid projection data that cannot be accessed.
+
+9. League Intelligence
+
+Build a page that analyzes the overall league.
+
+Include:
+
+* Standings.
+* Points scored and allowed.
+* Current matchups.
+* Team roster strengths and weaknesses.
+* Recent transactions.
+* Potential trade partners.
+* Playoff race.
+* Competitive outlook.
+
+Evaluate my position in each league and recommend appropriate strategic adjustments.
+
+Examples:
+
+* Contender: prioritize starting lineup quality.
+* Bubble team: prioritize immediate wins.
+* Deep roster: identify consolidation trades.
+* Weak bench: prioritize waiver opportunities.
+* Dynasty rebuild: evaluate future assets and long-term player values.
+
+Use defensible calculations for playoff probabilities, and display assumptions.
+
+10. Cross-league intelligence
+
+Because I may manage multiple Sleeper teams, create an All Leagues dashboard.
+
+Show:
+
+* Each team’s record and standing.
+* Upcoming opponents.
+* Important roster problems.
+* Critical injury risks.
+* Waiver opportunities.
+* Highest-priority actions.
+
+Combine alerts across leagues into one action queue.
+
+Identify valuable players who are rostered in one of my leagues but available in another.
+
+Do not mix league-specific roster ownership or player values.
+
+11. AI fantasy assistant
+
+Integrate a natural-language assistant capable of answering questions about my teams.
+
+Example questions:
+
+* What should I do to improve my team this week?
+* Who should I start in my flex?
+* Is this trade worth accepting?
+* What are the best waiver pickups?
+* Which of my teams needs the most attention?
+* What changed since yesterday?
+* Which team in my league is the best trade partner?
+* How should I prepare for the fantasy playoffs?
+
+The assistant should use my actual current league context and the most recent verified data.
+
+If data is stale, refresh it when technically possible before responding.
+
+Do not use generic rankings when league-specific analysis is available.
+
+Explain uncertainty and cite relevant data sources.
+
+12. Dashboard design
+
+Build a premium, dark-mode, mobile-friendly dashboard.
+
+Use clean typography, restrained colors, attractive player cards, and useful visualizations.
+
+Main navigation:
+
+1. GM Dashboard.
+2. All Leagues.
+3. My Team.
+4. Start/Sit.
+5. Waivers.
+6. Trade Center.
+7. Player Research.
+8. League Intelligence.
+9. Alerts.
+10. Settings.
+
+Homepage
+
+Prioritize:
+
+* Current NFL week.
+* Last successful refresh.
+* Current league.
+* My team summary.
+* Matchup projections.
+* Urgent alerts.
+* Top recommended actions.
+* Daily briefing.
+
+Each recommendation should have an expandable explanation.
+
+Add a manual Refresh Now button.
+
+Add a View in Sleeper link where a valid URL can be generated or verified.
+
+Do not include buttons that pretend to complete Sleeper transactions.
+
+13. Data sources and analytical reliability
+
+Use Sleeper for league data.
+
+Supplement with credible NFL statistics, projections, injury reports, expert rankings, and news.
+
+Investigate accessible sources such as ESPN, NFL.com, FantasyPros, and other legitimate providers.
+
+Verify what each provider actually makes available.
+
+Do not assume that paid data sources can be used for free.
+
+Implement a normalized player data model that reconciles player IDs across sources.
+
+Separate:
+
+* Verified facts.
+* External projections.
+* AI-generated estimates.
+* Speculative opinions.
+
+Show source names and timestamps for consequential recommendations.
+
+Do not make up win probabilities or confidence percentages.
+
+Use deterministic calculations for scoring, roster eligibility, and lineup comparisons.
+
+Use Claude for interpretation, contextual analysis, and decision support.
+
+14. Scheduling and change detection
+
+Store periodic snapshots of relevant league information.
+
+Compare new snapshots against previous snapshots.
+
+Detect:
+
+* Player availability changes.
+* Roster changes.
+* New transactions.
+* New injuries.
+* Changes in starter eligibility.
+* Material projection changes.
+* Important deadline changes.
+
+Only create alerts when a material change is detected.
+
+Maintain unique alert IDs and deduplication logic.
+
+Store timestamps in UTC and display times using my selected timezone.
+
+Handle daylight saving time correctly.
+
+Use idempotent scheduled jobs, retries with backoff, and appropriate rate limits.
+
+Ensure failed data collection jobs do not erase previously valid data.
+
+Track successful and unsuccessful refreshes.
+
+Clearly report unavailable or stale data.
+
+15. Notification delivery
+
+Start with email notifications, using Resend or an equivalent service.
+
+Support:
+
+* Daily morning digest.
+* Critical alerts.
+* Important alerts.
+* Notification preferences.
+* Test notification.
+* Delivery failure reporting.
+
+Design the notification layer so additional channels such as Discord, Telegram, or supported push notifications can be added later.
+
+Do not require paid notification infrastructure unnecessarily.
+
+Never expose notification credentials in the Artifact frontend.
+
+16. Privacy and control
+
+This is an advisory application.
+
+It must not:
+
+* Submit lineup changes.
+* Add or drop players.
+* Submit waiver claims.
+* Send or accept trades.
+* Change league settings.
+
+All roster management remains under my control.
+
+Use the public, read-only Sleeper API where possible.
+
+Do not ask for my Sleeper password.
+
+Use secure access controls for any private saved data or notification settings.
+
+17. Implementation phases
+
+Phase 1 — Functional Sleeper dashboard
+
+Build and test:
+
+* Sleeper username lookup.
+* League discovery.
+* Team identification.
+* Roster retrieval.
+* Scoring and league settings.
+* Matchups and standings.
+* League switching.
+* Manual refresh.
+
+Use real data, not demonstration data.
+
+Phase 2 — Advisory features
+
+Implement:
+
+* Start/sit optimizer.
+* Waiver recommendations.
+* Trade analyzer.
+* Player comparisons.
+* League analysis.
+* All Leagues action queue.
+
+Phase 3 — Background infrastructure
+
+Implement:
+
+* Scheduled data collection.
+* Persistent storage.
+* Snapshot comparison.
+* Alert detection.
+* Daily briefing generation.
+* Email notifications.
+* Alert history.
+
+Verify that these continue to work while the Artifact is closed.
+
+Phase 4 — Advanced capabilities
+
+Implement:
+
+* Trade finder.
+* More detailed player research.
+* Cross-league intelligence.
+* Playoff strategy.
+* Expanded notification channels.
+* Historical recommendation tracking.
+* AI assistant.
+
+18. Testing and acceptance criteria
+
+Before describing the application as complete, demonstrate:
+
+1. My real Sleeper leagues are discovered.
+2. My teams and rosters are correctly identified.
+3. League scoring rules are applied correctly.
+4. Available players are confirmed against actual league ownership.
+5. Lineup recommendations respect roster eligibility and game locks.
+6. Manual refresh retrieves real updates.
+7. Background refresh works with the Artifact closed.
+8. A simulated critical event triggers the alert system.
+9. A notification is successfully delivered through the configured channel.
+10. Duplicate alerts are suppressed.
+11. API failures are handled gracefully.
+12. No Sleeper transactions are performed.
+
+Provide a brief implementation report distinguishing:
+
+* Fully working features.
+* Features requiring my configuration.
+* Features requiring external credentials.
+* Features not yet available.
+* Ongoing operating costs, if any.
+
+Do not declare a feature complete unless it has been tested.
+
+19. How to begin
+
+Start by evaluating the current Claude Artifacts capabilities and the official Sleeper API.
+
+Then build the first functional version of the dashboard.
+
+Ask for my Sleeper username when necessary.
+
+Use sensible defaults and proceed incrementally without requiring extensive clarification.
+
+If the full solution cannot be implemented directly inside an Artifact, build the functional components that are supported and provide the smallest practical companion backend.
+
+Prioritize delivering a working integrated application over generating design mockups or lengthy architecture explanations.
+
+The final goal is a reliable, proactive, low-maintenance fantasy football advisor that monitors my Sleeper leagues, gives me useful daily guidance, alerts me to significant developments, and helps me make better decisions without ever executing roster moves on my behalf.

@@ -1,0 +1,14 @@
+{
+  "name": "fantasy-football-gm",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --no-warnings test/run-tests.js",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute ffgm --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

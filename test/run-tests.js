@@ -1,0 +1,274 @@
+// End-to-end tests against the real Worker code with D1 on SQLite and a mocked network.
+import { readFileSync } from 'node:fs';
+import { D1 } from './d1shim.js';
+import { installFetch, net, L1, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK } from './fixtures.js';
+import worker, { handleRpc } from '../src/index.js';
+import { SCHEMA } from '../src/schema.js';
+import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
+import { localParts, inWindow } from '../src/time.js';
+import { route } from '../src/notify.js';
+import { DEFAULT_SETTINGS } from '../src/store.js';
+
+installFetch();
+const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
+let pass = 0, fail = 0; const results = [];
+function check(name, cond, detail = '') { (cond ? pass++ : fail++); results.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`); }
+async function mcp(method, params) {
+  const res = await worker.fetch(new Request(`https://w.example/mcp/${env.ACCESS_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), env);
+  return res.json();
+}
+async function call(name, args = {}) {
+  const r = await mcp('tools/call', { name, arguments: args });
+  if (r.result?.isError) throw new Error(r.result.content[0].text);
+  return r.result.structuredContent;
+}
+
+check('schema.js matches schema.sql', SCHEMA === readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+
+// ---- Unit: scoring ----
+{
+  const ppr = { pass_yd: 0.04, pass_td: 4, rec: 1, rec_yd: 0.1, rec_td: 6, rush_yd: 0.1, bonus_rec_te: 0.5, pts_allow_0: 10, pts_allow_14_20: 1, sack: 1, bonus_rec_yd_100: 3 };
+  check('PPR WR line scores correctly', fantasyPoints({ rec: 7, rec_yd: 95, rec_td: 1 }, ppr, 'WR') === 22.5);
+  check('TE premium applied only to TE', fantasyPoints({ rec: 4 }, ppr, 'TE') === 6 && fantasyPoints({ rec: 4 }, ppr, 'WR') === 4);
+  check('DEF points-allowed tier derived', fantasyPoints({ pts_allow: 17, sack: 3 }, ppr, 'DEF') === 4);
+  check('Yardage bonus only on actual stats', fantasyPoints({ rec_yd: 120 }, ppr, 'WR', { actual: true }) === 15 && fantasyPoints({ rec_yd: 120 }, ppr, 'WR', { actual: false }) === 12);
+}
+// ---- Unit: optimizer ----
+{
+  const info = { a: { pos: ['QB'], value: 20 }, b: { pos: ['RB'], value: 15 }, c: { pos: ['RB'], value: 9 }, d: { pos: ['WR'], value: 14 }, e: { pos: ['WR'], value: 11 }, f: { pos: ['TE'], value: 8 }, g: { pos: ['RB'], value: 12, locked: true }, h: { pos: ['WR'], value: 13 } };
+  const slots = ['QB', 'RB', 'WR', 'FLEX', 'SUPER_FLEX'];
+  const r = optimizeLineup(slots, ['a', 'c', 'e', 'f', '0'], Object.keys(info), pid => info[pid]);
+  check('optimizer: every optimal player eligible for its slot', r.optimal.every((pid, i) => pid === '0' || eligible(slots[i], info[pid].pos)));
+  check('optimizer: locked bench player is not moved in', !r.optimal.includes('g'));
+  check('optimizer: picks the true optimum', r.optimal_total === 20 + 15 + 14 + 13 + 11, `got ${r.optimal_total}`);
+  const r2 = optimizeLineup(slots, ['a', 'g', 'e', 'f', '0'], Object.keys(info), pid => info[pid]);
+  check('optimizer: locked starter stays in place', r2.optimal[1] === 'g');
+}
+// ---- Unit: time ----
+{
+  const before = localParts(new Date('2026-11-01T05:30:00Z'), 'America/New_York');
+  const after = localParts(new Date('2026-11-01T06:30:00Z'), 'America/New_York');
+  check('DST: 1:30 EDT then 1:30 EST on fall-back day', before.h === 1 && after.h === 1 && before.mi === 30 && after.mi === 30);
+  check('quiet hours wrap midnight', inWindow(23 * 60, '22:30', '07:00') && inWindow(60, '22:30', '07:00') && !inWindow(12 * 60, '22:30', '07:00'));
+  const s = { ...DEFAULT_SETTINGS };
+  const night = Date.parse('2026-11-20T04:00:00Z'); // 11pm ET
+  check('routing: important held during quiet hours, critical sent', route(s, { severity: 'important', category: 'lineup' }, night) === 'queued_digest' && route(s, { severity: 'critical', category: 'lineup' }, night) === 'send');
+  check('routing: info always goes to digest', route(s, { severity: 'info', category: 'transaction' }, Date.parse('2026-11-20T17:00:00Z')) === 'queued_digest');
+}
+
+// ---- MCP protocol + auth ----
+{
+  const bad = await worker.fetch(new Request('https://w.example/mcp/wrong', { method: 'POST', body: '{}' }), env);
+  check('wrong token -> 404', bad.status === 404);
+  const get = await worker.fetch(new Request(`https://w.example/mcp/${env.ACCESS_TOKEN}`), env);
+  check('GET on MCP endpoint -> 405', get.status === 405);
+  const init = await mcp('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+  check('MCP initialize', init.result?.protocolVersion === '2025-06-18' && init.result?.capabilities?.tools);
+  const notif = await worker.fetch(new Request(`https://w.example/mcp/${env.ACCESS_TOKEN}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), env);
+  check('MCP notification -> 202', notif.status === 202);
+  const list = await mcp('tools/list', {});
+  check('MCP tools/list returns tools with schemas', list.result.tools.length >= 15 && list.result.tools.every(t => t.inputSchema?.type === 'object'), `${list.result.tools.length} tools`);
+  const st = await call('gm_status');
+  check('status before setup: not configured', st.configured === false);
+}
+
+// ---- Setup / discovery (acceptance 1, 2) ----
+const setup = await call('gm_setup', { username: 'testgm' });
+check('A1 leagues discovered', setup.leagues.length === 2, setup.leagues.map(l => l.name).join(', '));
+check('first refresh ran without failures', setup.refresh.failed.length === 0, JSON.stringify(setup.refresh.failed));
+const d1 = await call('gm_league', { league_id: 'L1' });
+const d2 = await call('gm_league', { league_id: 'L2' });
+check('A2 my team identified (L1 roster 3, L2 roster 7)', d1.me.roster_id === 3 && d2.me.roster_id === 7);
+check('A2 roster contents correct', d1.lineup.current.filter(Boolean).length + d1.lineup.bench.length === 15);
+check('format detection', d1.league.format.includes('PPR') && d2.league.format.includes('Superflex') && d2.league.format.some(f => f.startsWith('TE premium')) && d2.league.type === 'Dynasty', `${d1.league.format} / ${d2.league.format}`);
+check('NFL week detected', d1.season.week === WEEK && d1.season.mode === 'regular');
+
+// ---- Scoring (acceptance 3) ----
+check('A3 league scoring matches independent calc (L1)', d1.scoring_check.match_rate === 100, `${d1.scoring_check.matched}/${d1.scoring_check.compared}`);
+check('A3 league scoring matches independent calc (L2, half-PPR + TE premium + 6pt TD)', d2.scoring_check.match_rate === 100, `${d2.scoring_check.matched}/${d2.scoring_check.compared}`);
+
+// ---- Waivers (acceptance 4) ----
+const w1 = await call('gm_waivers', { league_id: 'L1', limit: 25 });
+const owned1 = new Set(L1.rosters.flatMap(r => r.players));
+check('A4 waiver candidates are not on any L1 roster', w1.candidates.length > 0 && w1.candidates.every(c => !owned1.has(c.player.id)), `${w1.candidates.length} candidates`);
+check('A4 suggested drops are on my roster', w1.candidates.every(c => !c.drop || L1.rosters[2].players.includes(c.drop.id)));
+check('FAAB suggestion present in FAAB league', w1.faab && w1.candidates[0]?.faab_bid?.high >= 1);
+const w2 = await call('gm_waivers', { league_id: 'L2' });
+const owned2 = new Set(L2.rosters.flatMap(r => r.players));
+check('A4 L2 availability is league-specific', w2.candidates.every(c => !owned2.has(c.player.id)) && !w2.faab);
+
+// ---- Lineups (acceptance 5) ----
+const lu = d1.lineup;
+const lockedIds = new Set(Object.keys(players).filter(id => LOCKED_TEAMS.includes(players[id].team)));
+check('A5 bye-week starter flagged critical', lu.issues.some(i => i.type === 'bye' && i.player === MY.wr1 && i.severity === 'critical'));
+check('A5 locked starter kept in optimal lineup', lu.optimal.some(p => p?.id === MY.rb1) && lu.locked.includes(MY.rb1));
+check('A5 locked bench player not recommended', !lu.optimal.some(p => p?.id === MY.lockedBench));
+check('A5 optimal lineup respects eligibility', lu.optimal.every((p, i) => !p || eligible(lu.raw_slots[i], [p.pos])));
+check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.bench?.id === MY.wr1), `gain ${lu.gain}`);
+check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
+check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
+check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
+
+// ---- Trades ----
+const ros = await call('gm_rosters', { league_id: 'L1' });
+const partner = ros.teams.find(t => !t.is_me);
+const ev = await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [MY.benchRb], get: [partner.players[0].id] });
+check('trade evaluator returns verdict', ['Accept', 'Negotiate', 'Decline'].includes(ev.verdict) && typeof ev.you.ros_delta === 'number', `${ev.verdict}: ${ev.reasons[0]}`);
+let rejected = false; try { await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [partner.players[0].id], get: [] }); } catch { rejected = true; }
+check('trade evaluator rejects players not on my roster', rejected);
+const tf = await call('gm_trade_finder', { league_id: 'L1' });
+check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0), `${tf.proposals.length} proposals`);
+
+// ---- Player research / overview ----
+const search = await call('gm_player_search', { query: players[MY.qb].last_name });
+check('player search shows per-league ownership', search.results.some(r => r.id === MY.qb && r.ownership.find(o => o.league_id === 'L1').status === 'mine'));
+const prof = await call('gm_player', { player_id: MY.te });
+check('player profile has weekly log, schedule, usage', prof.leagues[0].weekly.length === WEEK - 1 && prof.upcoming.length > 0 && prof.usage.length > 0);
+const ov = await call('gm_overview');
+check('overview covers both leagues + action queue', ov.leagues.length === 2 && ov.action_queue.length > 0 && ov.action_queue[0].severity === 'critical');
+
+// ---- Alerts from setup refresh (bye starter = critical) ----
+const al = await call('gm_alerts', { status: 'all' });
+check('critical alert created for bye-week starter', al.alerts.some(a => a.severity === 'critical' && a.league_id === 'L1' && a.body.player?.id === MY.wr1));
+const crit = al.alerts.find(a => a.severity === 'critical');
+check('alert has all required fields', crit && crit.league_name && crit.title && crit.body.what_changed && crit.body.why && crit.body.action && crit.body.source?.name && crit.body.source?.at && crit.body.link?.includes('sleeper.com/leagues/L1'));
+
+// ---- Duplicate suppression (acceptance 10) ----
+const before = (await call('gm_alerts')).alerts.length;
+await call('gm_refresh', {});
+const after = (await call('gm_alerts')).alerts.length;
+check('A10 unchanged situation does not re-alert', after === before, `${before} -> ${after}`);
+
+// ---- Simulated critical event + delivery (acceptance 8, 9, 10) ----
+const emailsBefore = net.emails.length;
+const sim = await call('gm_simulate_event', { league_id: 'L2' });
+check('A8 simulated starter-out creates a critical alert', sim.created >= 1, `${sim.simulated_player.name}`);
+const simAlert = (await call('gm_alerts')).alerts.find(a => a.simulated && a.body.player?.id === sim.simulated_player.id);
+check('A8 simulated alert is critical and marked TEST', simAlert?.severity === 'critical' && simAlert.title.startsWith('[TEST]'));
+const hour = localParts(new Date(), 'America/New_York').minutes;
+const quiet = inWindow(hour, DEFAULT_SETTINGS.quiet_start, DEFAULT_SETTINGS.quiet_end);
+check('A9 critical alert email delivered via Resend (mocked)', net.emails.length > emailsBefore && net.emails.at(-1).text.includes('[CRITICAL TEST]') && net.emails.at(-1).to[0] === 'me@example.com', quiet ? '(quiet hours: critical still sends)' : '');
+const sim2 = await call('gm_simulate_event', { league_id: 'L2' });
+check('A10 repeating the same event is suppressed', sim2.created === 0 && sim2.suppressed >= 1);
+const del = await env.DB.prepare("SELECT * FROM deliveries WHERE kind = 'alert' ORDER BY id DESC LIMIT 1").first();
+check('delivery logged', del?.ok === 1 && del.channel === 'email');
+
+// ---- Escalation: Questionable -> Out re-alerts ----
+{
+  const target = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
+  players[target].injury_status = 'Doubtful';
+  await call('gm_refresh', { league_id: 'L2' });
+  const a1 = (await call('gm_alerts')).alerts.filter(a => a.body.player?.id === target && !a.simulated);
+  players[target].injury_status = 'Out';
+  await call('gm_refresh', { league_id: 'L2' });
+  const a2 = (await call('gm_alerts')).alerts.filter(a => a.body.player?.id === target && !a.simulated);
+  check('status worsening (Doubtful -> Out) alerts again as critical', a1.length >= 1 && a2.length === a1.length + 1 && a2[0].severity === 'critical', `${a1.map(a => a.body.what_changed)} | ${a2[0]?.body.what_changed}`);
+  players[target].injury_status = null;
+}
+
+// ---- Real-data regressions: empty projection stub + Questionable near kickoff ----
+{
+  // Skip the escalation test's player: its earlier Out alert would make Questionable an improvement (info).
+  const escalated = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
+  const target = L2.rosters[6].starters.find(pid => pid !== escalated && !LOCKED_TEAMS.includes(players[pid].team) && players[pid].position !== 'DEF' && players[pid].position !== 'K');
+  players[target].injury_status = 'Questionable';
+  net.projStub.add(target);
+  await call('gm_refresh', { league_id: 'L2' });
+  const lu2 = (await call('gm_league', { league_id: 'L2' })).lineup;
+  const c = [...lu2.current, ...lu2.optimal, ...lu2.bench].find(p => p?.id === target);
+  check('stub projection falls back to recent average', c && c.proj === null && c.value_source === 'recent_avg' && c.avg > 0, `${c?.name} avg ${c?.avg}`);
+  const benchedFor = lu2.changes.find(ch => ch.bench?.id === target);
+  check('stub-projection starter not benched for a lower-valued player', !benchedFor || (benchedFor.start.proj ?? 0) >= c.avg, benchedFor ? `${benchedFor.start.name} ${benchedFor.start.proj}` : 'kept');
+  const qAlerts = async () => (await call('gm_alerts')).alerts.filter(a => !a.simulated && a.body.player?.id === target && a.title.includes('Questionable'));
+  const qFar = await qAlerts();
+  check('Questionable >24h before kickoff: no alert', qFar.length === 0);
+  net.kickoffHours = 6;
+  await call('gm_refresh', { league_id: 'L2' });
+  const qNear = await qAlerts();
+  check('Questionable starter <24h before kickoff alerts as important', qNear.length === 1 && qNear[0].severity === 'important' && qNear[0].category === 'injury', qNear[0]?.title);
+  net.kickoffHours = 72; net.projStub.delete(target); players[target].injury_status = null;
+  await call('gm_refresh', { league_id: 'L2' });
+}
+
+// ---- Manual refresh retrieves updates (acceptance 6) ----
+{
+  const fa = w1.candidates[0].player.id;
+  L1.rosters[0].players.push(fa); // another manager picks up the top free agent
+  await call('gm_refresh', { league_id: 'L1' });
+  const w = await call('gm_waivers', { league_id: 'L1', limit: 40 });
+  check('A6 manual refresh reflects new Sleeper data', !w.candidates.some(c => c.player.id === fa));
+}
+
+// ---- API failure handling (acceptance 11) ----
+{
+  net.fail.add('/v1/league/L1/rosters');
+  const r = await call('gm_refresh', { league_id: 'L1' });
+  net.fail.clear();
+  const d = await call('gm_league', { league_id: 'L1' });
+  check('A11 failed source reported, not thrown', r.failed.some(f => f.step === 'league:L1'));
+  check('A11 last-good data retained after failure', d.standings.length === 12 && d.me.roster_id === 3);
+  const st = await call('gm_status');
+  check('A11 failure visible in refresh history', st.refresh_history.some(h => h.ok === 0));
+  net.fail.add('api.sleeper.app/projections');
+  const r2 = await call('gm_refresh', {});
+  net.fail.clear();
+  check('A11 projection outage keeps previous projections', r2.failed.some(f => f.step === 'projections') && (await call('gm_league', { league_id: 'L1' })).lineup.current.some(p => p?.proj > 0));
+}
+
+// ---- Background job via scheduled() (acceptance 7, local) ----
+{
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'job:%'").run();
+  const callsBefore = net.calls.length;
+  await worker.scheduled({ scheduledTime: Date.now(), cron: '*/15 * * * *' }, env);
+  const log = await env.DB.prepare("SELECT * FROM refresh_log WHERE job = 'tick' ORDER BY id DESC LIMIT 1").first();
+  const jobs = await env.DB.prepare("SELECT k FROM kv WHERE k LIKE 'job:%'").all();
+  check('A7 (local) cron tick runs a refresh with no client attached', log && log.finished_at && net.calls.length > callsBefore && jobs.results.length >= 3, `ok=${log?.ok}`);
+  const callsMid = net.calls.length;
+  await worker.scheduled({ scheduledTime: Date.now(), cron: '*/15 * * * *' }, env);
+  const sleeperCalls = net.calls.slice(callsMid).filter(c => c.url.includes('sleeper'));
+  check('cron tick is idempotent (nothing due -> no Sleeper calls)', sleeperCalls.length === 0, `${sleeperCalls.length} calls`);
+}
+
+// ---- Briefing ----
+{
+  const b = await call('gm_briefing', { regenerate: true });
+  check('briefing: executive summary + sections', /leagues? monitored/.test(b.executive_summary) && b.actions.length > 0 && b.outlook.length === 2, b.executive_summary);
+  const before2 = net.emails.length;
+  await env.DB.prepare('DELETE FROM briefings').run();
+  const late = new Date(); // any time after 00:00 with briefing_time 00:00
+  await call('gm_settings_update', { briefing_time: '00:00' });
+  const r1 = await (await import('../src/briefing.js')).maybeSendBriefing(env, { now: late.getTime() });
+  const r2 = await (await import('../src/briefing.js')).maybeSendBriefing(env, { now: late.getTime() + 60000 });
+  check('briefing emailed once per local date', r1.emailed === true && r2.skipped === 'already sent' && net.emails.length === before2 + 1, net.emails.at(-1)?.subject);
+}
+
+// ---- Settings validation ----
+{
+  let bad = false; try { await call('gm_settings_update', { timezone: 'Mars/Olympus' }); } catch { bad = true; }
+  const ok = await call('gm_settings_update', { timezone: 'America/Chicago', quiet_start: '23:00', league_prefs: { L2: { important: false } } });
+  check('settings: validates time zone, saves prefs', bad && ok.timezone === 'America/Chicago' && ok.league_prefs.L2.important === false);
+  const t = await call('gm_test_notification');
+  check('test notification delivered', t.delivered === true);
+}
+// ---- Alert status bookkeeping ----
+{
+  const a = (await call('gm_alerts')).alerts[0];
+  await call('gm_alert_update', { id: a.id, status: 'completed' });
+  const again = (await call('gm_alerts', { status: 'completed' })).alerts;
+  check('alert status update is local only', again.some(x => x.id === a.id));
+}
+
+// ---- Acceptance 12: no Sleeper writes ----
+const sleeperWrites = net.calls.filter(c => c.url.includes('sleeper') && c.method !== 'GET');
+check('A12 no non-GET request ever sent to Sleeper', sleeperWrites.length === 0, `${net.calls.filter(c => c.url.includes('sleeper')).length} Sleeper GETs total`);
+const src = ['sources.js', 'sync.js', 'tools.js', 'alerts.js', 'analysis.js'].map(f => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')).join('\n');
+check('A12 code contains no Sleeper write calls', !/method:\s*['"](POST|PUT|PATCH|DELETE)['"][^\n]*sleeper/i.test(src) && !/sleeper[^\n]*method:\s*['"](POST|PUT|PATCH|DELETE)/i.test(src));
+check('players endpoint fetched at most once per day', net.calls.filter(c => c.url.endsWith('/v1/players/nfl')).length === 1, `${net.calls.filter(c => c.url.endsWith('/v1/players/nfl')).length}`);
+
+// payload sizes (connector responses should stay small)
+const sizes = { league: JSON.stringify(d1).length, overview: JSON.stringify(ov).length, waivers: JSON.stringify(w1).length };
+check('payload sizes reasonable (<400 KB)', Object.values(sizes).every(s => s < 400_000), JSON.stringify(sizes));
+
+console.log(results.join('\n'));
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -1,0 +1,30 @@
+name = "fantasy-football-gm"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Requires the Workers Paid plan ($5/month): the Free plan's 10 ms CPU limit
+# is too small to parse Sleeper's player database.
+[limits]
+cpu_ms = 60000
+
+# One tick every 15 minutes. The worker decides internally what is due
+# (league refresh, injury checks, game-window checks, daily briefing).
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ffgm"
+database_id = "70dc7dd8-9a74-4824-94b2-929297ea0843"
+
+[vars]
+# Sender for Resend. onboarding@resend.dev only delivers to the address
+# you signed up to Resend with — fine for a personal app.
+EMAIL_FROM = "Fantasy GM <onboarding@resend.dev>"
+# Optional: the claude.ai URL of your dashboard artifact, used in email links.
+DASHBOARD_URL = ""
+
+# Secrets (set with `npx wrangler secret put NAME`, never committed):
+#   ACCESS_TOKEN    long random string; becomes part of your connector URL
+#   RESEND_API_KEY  from resend.com (optional until you want email)
+#   ALERT_EMAIL_TO  the address alerts go to

@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+.dev.vars
+test/ui/*.png
+*.local.txt
