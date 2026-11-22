@@ -91,7 +91,7 @@ export async function activeLeagues(env) {
 
 export const DEFAULT_SETTINGS = {
   username: null,
-  timezone: 'America/New_York',
+  timezone: 'America/Chicago', // the dashboard replaces this with the device's zone at setup
   briefing_time: '07:00',
   quiet_start: '22:30',
   quiet_end: '07:00',

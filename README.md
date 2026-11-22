@@ -65,7 +65,7 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 - **Projections, injuries and kickoff times:** every 60 minutes; every 15 minutes in game windows. A game window runs from 3 hours before each kickoff to 4 hours after, which covers Thursday, Sunday and Monday games automatically.
 - **Player database:** once a day, as Sleeper requests.
 - **Weekly stats, history and remaining schedule:** daily.
-- **Daily briefing:** 7:00 AM America/New_York by default. Timezone and DST are handled with IANA zones, and the briefing is sent once per local date.
+- **Daily briefing:** 7:00 AM in your time zone (set from the device you run setup on; America/Chicago if unknown). The dashboard always shows times in the viewing device's own zone. Timezone and DST are handled with IANA zones, and the briefing is sent once per local date.
 - **Not real-time.** Injury news reaches the app only as fast as Sleeper's feeds update and the next check runs.
 
 ## Alert rules

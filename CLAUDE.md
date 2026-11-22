@@ -15,7 +15,8 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
   - Why a connector: artifact pages cannot fetch other hosts (CSP), so the page reads data only through the connector, via `claude.use("mcp")`.
   - It also uses `claude.use("sample")` for the AI assistant and scouting summaries.
   - Declared capabilities: mcp (server "Fantasy Football GM", 18 `gm_*` tools) and sample.
-  - Republishing the artifact can only be done from a claude.ai chat that has the artifacts tools, not from Claude Code. If you change the HTML, the user must republish it there, or open it as a local file for testing.
+  - Claude Code (desktop app) can republish it with the Artifact tool: read the URL first, then publish `artifact-dashboard.html` with that `url` and no `capabilities` (keeps the mcp + sample declaration). Version 3 (2026-11-22) is the UI/UX refresh.
+  - Local preview with live data: start `wrangler dev`, then the `dashboard-live` launch config (`test/ui/preview-live.mjs`, port 8790), which proxies the page's connector calls to the local Worker.
 
 ## Files
 - `src/index.js`: fetch and scheduled handlers, auth (constant-time token compare), MCP JSON-RPC, automatic schema creation.

@@ -152,9 +152,15 @@ export function optimizeLineup(slots, current, pool, info) {
   const outs = [...curSet].filter(p => !optSet.has(p)).sort((a, b) => val(a) - val(b));
   const emptySlots = current.map((p, i) => (!p || p === '0' ? slots[i] : null)).filter(Boolean);
   const changes = ins.map((pin, k) => ({ start: pin, bench: outs[k] || null, gain: Math.round((val(pin) - val(outs[k])) * 100) / 100 }));
+  // Slot-level view: what leaves and what enters each slot. `moved` = the incoming player was already starting elsewhere.
+  const moves = slots.map((slot, i) => {
+    if (result[i] === current[i]) return null;
+    const out = current[i] && current[i] !== '0' ? current[i] : null, inn = result[i] !== '0' ? result[i] : null;
+    return { slot, index: i, out, in: inn, moved: !!inn && curSet.has(inn), gain: Math.round(((inn ? val(inn) : 0) - (out ? val(out) : 0)) * 100) / 100 };
+  }).filter(Boolean);
   return {
     slots, current, optimal: result, current_total: sum(current), optimal_total: sum(result),
-    gain: Math.round((sum(result) - sum(current)) * 100) / 100, changes, empty_slots: emptySlots,
+    gain: Math.round((sum(result) - sum(current)) * 100) / 100, changes, moves, empty_slots: emptySlots,
     locked: [...fixedSet],
   };
 }

@@ -2,113 +2,163 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
 <title>Fantasy Football GM</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* Night-game scoreboard: deep slate field, chalk-blue accent, condensed numerals; sidebar nav on desktop, scrolling tab rail on phones. Single dark theme by request. */
+/* Stadium scoreboard: turf-tinted neutrals, chalk-cyan accent, condensed numerals for every score.
+   Sidebar on desktop, sticky tab rail on phones. Light + dark themes; semantic colors are separate from the accent. */
 :root {
-  --bg: #0a0e15;
-  --surface: #111724;
-  --surface-2: #172031;
-  --line: #233047;
-  --text: #e6ebf4;
-  --muted: #8794ab;
-  --accent: #6ea8ff;
-  --accent-ink: #0a1830;
-  --crit: #f0606a;
-  --warn: #e9c252;
-  --good: #4fc58f;
-  --info: #7c8aa3;
+  --bg: #eef2f0;
+  --surface: #ffffff;
+  --surface-2: #f3f6f4;
+  --line: #d5ded9;
+  --text: #13201b;
+  --muted: #5d6e66;
+  --accent: #0a7c89;
+  --accent-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --crit: #c8323d;
+  --warn: #a86d00;
+  --good: #1d8a55;
+  --info: #7a8a83;
+  --shadow: 0 1px 2px rgb(16 32 27 / .06), 0 4px 14px rgb(16 32 27 / .05);
+  --pos-ink: #ffffff;
+  --pos-qb: #6a44a3; --pos-rb: #1f7a5c; --pos-wr: #2a64a8; --pos-te: #9a5f14; --pos-k: #56606f; --pos-def: #8a3343;
   --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
-  --font-body: "Source Sans 3", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --r: 10px;
-  color-scheme: dark;
+  --font-body: "Public Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --r: 12px;
+  --r-sm: 8px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b110f; --surface: #121a17; --surface-2: #18231f; --line: #263530; --text: #e4ece8; --muted: #8b9d95;
+    --accent: #5cc8d6; --accent-ink: #062126; --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
+    --shadow: 0 1px 2px rgb(0 0 0 / .35); color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b110f; --surface: #121a17; --surface-2: #18231f; --line: #263530; --text: #e4ece8; --muted: #8b9d95;
+  --accent: #5cc8d6; --accent-ink: #062126; --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
+  --shadow: 0 1px 2px rgb(0 0 0 / .35); color-scheme: dark;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font-body); }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font-body); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--surface); }
 a { color: var(--accent); }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-.num, td.n, .tile b { font-variant-numeric: tabular-nums; }
+.num, td.n, .tile b, .pc .pts b, .mv .pts { font-variant-numeric: tabular-nums; }
 h1, h2, h3 { font-family: var(--font-display); letter-spacing: .02em; text-wrap: balance; margin: 0; }
 h2 { font-size: 22px; font-weight: 600; }
-h3 { font-size: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+h3 { font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
 
-.app { display: grid; grid-template-columns: 220px 1fr; min-height: 100%; }
-.side { position: sticky; top: 0; height: 100vh; overflow: auto; border-right: 1px solid var(--line); padding: 18px 12px; display: flex; flex-direction: column; gap: 18px; background: var(--surface); }
-.brand { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: .04em; padding: 0 8px; }
-.brand small { display: block; font: 500 12px var(--font-body); color: var(--muted); letter-spacing: 0; }
+.app { display: grid; grid-template-columns: 228px minmax(0, 1fr); min-height: 100%; }
+.side { position: sticky; top: 0; height: 100vh; overflow: auto; border-right: 1px solid var(--line); padding: 20px 12px; padding-left: max(12px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 20px; background: var(--surface); }
+.brand { font-family: var(--font-display); font-size: 25px; font-weight: 700; letter-spacing: .05em; padding: 0 8px; line-height: 1.1; }
+.brand i { font-style: normal; color: var(--accent); }
+.brand small { display: block; font: 500 12px var(--font-body); color: var(--muted); letter-spacing: 0; margin-top: 4px; }
 nav.rail { display: flex; flex-direction: column; gap: 2px; }
-nav.rail a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap; }
+nav.rail a { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap; }
 nav.rail a:hover { background: var(--surface-2); color: var(--text); }
-nav.rail a[aria-current="page"] { background: var(--surface-2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+nav.rail a[aria-current="page"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
 .badge { min-width: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 700; text-align: center; background: var(--crit); color: #fff; }
-.badge.warn { background: var(--warn); color: #1a1406; }
+.badge.warn { background: var(--warn); color: var(--surface); }
 
-main { min-width: 0; padding: 0 24px 60px; }
-.topbar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 0; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+main { min-width: 0; padding-block: 0 72px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1180px; margin: 0 auto; }
+.topbar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(8px); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 0; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
 .topbar .spacer { flex: 1; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; color: var(--muted); white-space: nowrap; }
 .chip b { color: var(--text); font-weight: 600; }
-.chip.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
-.chip.stale::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-select, input[type=text], input[type=search], input[type=time], input[type=number] { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-width: 0; }
-.btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font-weight: 600; text-decoration: none; color: var(--text); white-space: nowrap; }
+.chip.live::before, .chip.stale::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.chip.stale::before { background: var(--warn); }
+select, input[type=text], input[type=search], input[type=time], input[type=number] { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 7px 10px; min-width: 0; max-width: 100%; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 600; text-decoration: none; color: var(--text); white-space: nowrap; transition: border-color .15s, background .15s; }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
 .btn.small { padding: 4px 10px; font-size: 13px; }
 .btn[disabled] { opacity: .5; cursor: progress; }
 
 .grid { display: grid; gap: 16px; }
-.cols-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
-.cols-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.cols-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.cols-3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
-.tile span { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
-.tile b { font: 600 26px/1.15 var(--font-display); }
+.tile span { display: block; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
+.tile b { font: 600 28px/1.15 var(--font-display); }
+.tile b.good { color: var(--good); }
 .tile em { display: block; font-style: normal; font-size: 13px; color: var(--muted); }
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; box-shadow: var(--shadow); }
 .panel > header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
-.stack { display: flex; flex-direction: column; gap: 10px; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.section { display: flex; flex-direction: column; gap: 16px; }
+.section { display: flex; flex-direction: column; gap: 18px; }
 .view-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.view-title h2 { font-size: 30px; }
+.view-title h2 { font-size: 32px; font-weight: 700; }
 
-.item { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--surface-2); }
+/* Action items: severity stripe on the left edge, state readable at a glance */
+.item { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: var(--r-sm); background: var(--surface-2); }
 .item.critical { border-left-color: var(--crit); }
 .item.important { border-left-color: var(--warn); }
-.item summary { list-style: none; cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; }
+.item summary { list-style: none; cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
 .item summary::-webkit-details-marker { display: none; }
 .item .title { font-weight: 600; }
+.item .act { font-size: 14px; margin-top: 2px; }
 .item .meta { font-size: 13px; color: var(--muted); }
-.item .body { padding: 0 12px 12px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
+.item .body { padding: 0 12px 12px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14px; }
 .item .body dt { color: var(--muted); }
-.item .body dd { margin: 0; }
-.sev { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; align-self: start; }
-.sev.critical { background: color-mix(in srgb, var(--crit) 22%, transparent); color: var(--crit); }
-.sev.important { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
-.sev.info { background: color-mix(in srgb, var(--info) 20%, transparent); color: var(--muted); }
+.item .body dd { margin: 0; min-width: 0; }
+.sev { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 1px 7px; border-radius: 4px; align-self: start; white-space: nowrap; }
+.sev.critical { background: color-mix(in srgb, var(--crit) 16%, transparent); color: var(--crit); }
+.sev.important { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.sev.info { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--muted); }
+.sev.good { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
 
-.pc { display: grid; grid-template-columns: 44px 1fr auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid transparent; min-width: 0; }
+/* "This week's moves" hero */
+.moves { border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--surface); }
+.moves.clear { border-color: color-mix(in srgb, var(--good) 40%, var(--line)); background: var(--surface); }
+.moves .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.moves .head h2 { font-size: 26px; }
+.deadline { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.deadline b { color: var(--text); font-weight: 700; }
+.deadline.soon { border-color: color-mix(in srgb, var(--crit) 45%, transparent); }
+.deadline.soon b { color: var(--crit); }
+.mv { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto minmax(0, 1fr) 64px; gap: 10px; align-items: center; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); }
+.mv .slotk { font: 700 15px var(--font-display); letter-spacing: .06em; color: var(--muted); }
+.mv .who { min-width: 0; }
+.mv .who .nm { font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv .who .sub { font-size: 12.5px; color: var(--muted); }
+.mv .out .nm { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--crit) 70%, transparent); }
+.mv .arrow { color: var(--accent); font-weight: 700; }
+.mv .pts { text-align: right; font: 700 18px var(--font-display); }
+.mv .pts.up { color: var(--good); }
+.mv .pts.down { color: var(--crit); }
+.mv-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.mv-total b { font: 700 22px var(--font-display); color: var(--good); }
+
+.pc { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid transparent; min-width: 0; }
 .pc.click { cursor: pointer; }
 .pc.click:hover { border-color: var(--line); }
+.pc.flag { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .pc .slot { font: 700 13px var(--font-display); letter-spacing: .06em; color: var(--muted); text-align: center; }
 .pc .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pc .sub { grid-column: 2; font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .pc .pts { grid-row: 1 / span 2; grid-column: 3; text-align: right; }
-.pc .pts b { font: 600 20px var(--font-display); display: block; }
+.pc .pts b { font: 600 21px var(--font-display); display: block; }
 .pc .pts small { font-size: 11.5px; color: var(--muted); }
-.pos { font: 700 11px var(--font-body); padding: 0 5px; border-radius: 4px; background: var(--line); color: var(--text); }
-.pos.QB { background: #5b3c88; } .pos.RB { background: #1f6b54; } .pos.WR { background: #285c96; } .pos.TE { background: #8a5a1c; } .pos.K { background: #4b5566; } .pos.DEF { background: #6b2f3a; }
-.inj { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 25%, transparent); color: var(--warn); }
-.inj.out { background: color-mix(in srgb, var(--crit) 25%, transparent); color: var(--crit); }
+.pos { font: 700 11px var(--font-body); padding: 0 5px; border-radius: 4px; background: var(--pos-k); color: var(--pos-ink); }
+.pos.QB { background: var(--pos-qb); } .pos.RB { background: var(--pos-rb); } .pos.WR { background: var(--pos-wr); } .pos.TE { background: var(--pos-te); } .pos.K { background: var(--pos-k); } .pos.DEF { background: var(--pos-def); }
+.inj { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.inj.out { background: color-mix(in srgb, var(--crit) 18%, transparent); color: var(--crit); }
 .lock { font-size: 11px; color: var(--muted); }
 .empty { color: var(--crit); font-weight: 600; }
 
@@ -116,27 +166,29 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td { padding: 7px 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); vertical-align: top; }
 td.n, th.n { text-align: right; }
-tr.me td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+tr.me td { background: var(--accent-soft); }
 .scroll { overflow-x: auto; }
-.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.scroll > table { min-width: 520px; }
+.bar { height: 8px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); }
-.mbar { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
-.mbar .side-l, .mbar .side-r { display: flex; flex-direction: column; gap: 4px; }
+.mbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.mbar .side-l, .mbar .side-r { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .mbar .side-r { align-items: flex-end; text-align: right; }
-.mbar .big { font: 600 34px/1 var(--font-display); }
-.mbar .vs { font: 600 14px var(--font-display); color: var(--muted); }
-.tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.mbar .big { font: 700 38px/1 var(--font-display); }
+.mbar .vs { font: 700 14px var(--font-display); color: var(--muted); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .tag.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent); }
 .tag.bad { color: var(--crit); border-color: color-mix(in srgb, var(--crit) 40%, transparent); }
+.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .verdict { font: 700 34px var(--font-display); letter-spacing: .04em; }
 .verdict.Accept { color: var(--good); } .verdict.Decline { color: var(--crit); } .verdict.Negotiate { color: var(--warn); }
-.note { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; }
-.banner { border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; background: var(--surface); }
+.note { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; margin: 0; }
+.banner { border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; background: var(--surface); }
 .banner.err { border-color: color-mix(in srgb, var(--crit) 50%, transparent); }
 .banner.warnb { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); max-width: 100%; }
 .seg button { border: 0; background: transparent; padding: 6px 12px; cursor: pointer; color: var(--muted); font-weight: 600; }
-.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 .pick { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; }
 .pick:hover { background: var(--surface-2); }
 .list-scroll { max-height: 380px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
@@ -144,44 +196,57 @@ tr.me td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
 code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 13px; word-break: break-all; }
 .toggle { display: flex; align-items: center; gap: 8px; }
-.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.legend { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
 
-.fab { position: fixed; right: 20px; bottom: 20px; z-index: 20; }
-.drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 100%); background: var(--surface); border-left: 1px solid var(--line); z-index: 30; display: flex; flex-direction: column; transform: translateX(100%); transition: transform .2s; }
+.fab { position: fixed; right: calc(20px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 20; box-shadow: 0 6px 20px rgb(0 0 0 / .18); border-radius: 999px; padding: 10px 18px; }
+.drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 100%); background: var(--surface); border-left: 1px solid var(--line); z-index: 30; display: flex; flex-direction: column; transform: translateX(100%); transition: transform .2s; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); padding-right: env(safe-area-inset-right, 0px); }
 .drawer.open { transform: none; }
 .drawer header { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
 .chat { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .msg { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); white-space: pre-wrap; font-size: 14px; }
-.msg.me { background: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); align-self: flex-end; max-width: 85%; }
+.msg.me { background: var(--accent-soft); align-self: flex-end; max-width: 85%; }
 .drawer form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-.drawer textarea { flex: 1; resize: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.drawer textarea { flex: 1; resize: none; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; }
 .sugg { display: flex; flex-wrap: wrap; gap: 6px; }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
-  .side { position: sticky; top: 0; z-index: 10; height: auto; flex-direction: row; align-items: center; padding: 8px 12px; gap: 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .side { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; height: auto; flex-direction: row; align-items: center; padding: 8px 0; padding-left: max(16px, env(safe-area-inset-left, 0px)); gap: 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { font-size: 19px; padding: 0; white-space: nowrap; } .brand small { display: none; }
-  nav.rail { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  nav.rail { flex-direction: row; overflow-x: auto; scrollbar-width: none; padding-right: max(16px, env(safe-area-inset-right, 0px)); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  nav.rail::-webkit-scrollbar { display: none; }
   nav.rail a { padding: 6px 10px; }
-  nav.rail a[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--accent); }
   .side .foot { display: none; }
-  main { padding: 0 16px 80px; }
-  .topbar { position: static; }
+  main { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-bottom: 96px; }
+  .topbar { position: static; padding: 10px 0; gap: 8px; margin-bottom: 16px; }
+  .topbar .lg-only { display: none; }
+  .topbar label.row { flex: 1 1 170px; flex-wrap: nowrap; }
+  .topbar .spacer { display: none; }
+  .topbar label.row select { flex: 1; }
   .view-title h2 { font-size: 26px; }
+  .moves .head h2 { font-size: 22px; }
+  .mv { grid-template-columns: 40px minmax(0, 1fr) 52px; grid-template-areas: "slot out pts" "slot in pts"; row-gap: 4px; }
+  .mv .slotk { grid-area: slot; align-self: start; }
+  .mv .out { grid-area: out; } .mv .in { grid-area: in; } .mv .pts { grid-area: pts; }
+  .mv .arrow { display: none; }
+  .mv .in .nm::before { content: "→ "; color: var(--accent); }
+  .mbar .big { font-size: 32px; }
+  .fab { padding: 9px 14px; font-size: 14px; }
 }
 </style>
 </head>
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand">FANTASY GM<small>Your Sleeper general manager</small></div>
+    <div class="brand">FANTASY <i>GM</i><small>Your Sleeper general manager</small></div>
     <nav class="rail" id="nav" aria-label="Main"></nav>
     <div class="foot small muted" style="margin-top:auto;padding:0 8px">Advisory only. You make every move in Sleeper.</div>
   </aside>
   <main>
-    <div class="topbar" id="topbar"></div>
-    <div id="view" class="section"></div>
+    <div class="wrap"><div class="topbar" id="topbar"></div>
+    <div id="view" class="section"></div></div>
   </main>
 </div>
 <button class="btn primary fab" id="askBtn" hidden aria-controls="drawer">Ask your GM</button>
@@ -207,7 +272,11 @@ const S = {
 let watches = [];
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const tz = () => S.status?.settings?.timezone || 'America/New_York';
+// Times on screen use the viewer's own device time zone; the server schedule (briefing, quiet hours) uses the saved setting.
+const DEVICE_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } })();
+const serverTz = () => S.status?.settings?.timezone || 'America/Chicago';
+const tz = () => DEVICE_TZ || serverTz();
+const tzAbbr = (zone = tz()) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }).formatToParts(new Date()).find(p => p.type === 'timeZoneName')?.value || zone; } catch { return zone; } };
 function fmtTime(iso, opts) {
   if (!iso) return '—';
   try { return new Intl.DateTimeFormat('en-US', { timeZone: tz(), weekday: 'short', hour: 'numeric', minute: '2-digit', ...(opts || {}) }).format(new Date(iso)); } catch { return iso; }
@@ -220,6 +289,29 @@ function ago(iso) {
   return `${Math.round(h / 24)} d ago`;
 }
 const fx = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
+const sfx = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Number(v)).toFixed(d)}`);
+const money = b => (b ? (b.low === b.high ? `$${b.low}` : `$${b.low}–$${b.high}`) : '');
+function untilText(iso) {
+  if (!iso) return null;
+  const m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+  if (m <= 0) return 'locked';
+  if (m < 60) return `in ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `in ${h} h ${m % 60} min` : null;
+}
+function deadlineChip(iso, label = 'Set before') {
+  if (!iso) return '';
+  const u = untilText(iso), soon = u && u !== 'locked' && Date.parse(iso) - Date.now() < 3 * 3600e3;
+  return `<span class="deadline ${soon ? 'soon' : ''}">${esc(label)} <b>${esc(fmtTime(iso))} ${esc(tzAbbr())}</b>${u ? ` · ${esc(u)}` : ''}</span>`;
+}
+// Slot-by-slot lineup changes: what leaves each slot and what enters it.
+function movesList(lu) {
+  const moves = lu?.moves || [];
+  if (!moves.length) return '';
+  const who = (p, cls) => p ? `<div class="who ${cls}"><span class="nm">${esc(p.name)}</span><span class="sub">${esc(p.pos)} · ${p.bye ? 'BYE' : esc(p.opp || '')}${p.inj ? ` · ${esc(p.inj)}` : ''} · ${p.has_proj === false ? `avg ${fx(p.avg)}` : `${fx(p.proj)} proj`}</span></div>` : `<div class="who ${cls}"><span class="nm muted">Empty</span></div>`;
+  return `<div class="stack">${moves.map(m => `<div class="mv"><span class="slotk">${esc(m.slot)}</span>${who(m.out, 'out')}<span class="arrow" aria-hidden="true">→</span>${who(m.in, 'in')}<span class="pts ${m.gain > 0 ? 'up' : m.gain < 0 ? 'down' : ''}" title="Change in projected points for this slot">${sfx(m.gain)}</span></div>`).join('')}</div>
+    <div class="mv-total"><span class="muted">Bench ${moves.filter(m => m.out && !moves.some(x => x.in?.id === m.out.id)).map(m => esc(m.out.name)).join(', ') || '—'}. Projected lineup ${fx(lu.current_total)} → ${fx(lu.optimal_total)}.</span><b>${sfx(lu.gain)} pts</b></div>`;
+}
 
 // ---------- connector plumbing ----------
 const ERR_COPY = {
@@ -327,9 +419,10 @@ function pcard(p, slot = '', opts = {}) {
 }
 function item(a, extra = '') {
   const deadline = a.deadline || a.body?.deadline;
-  return `<details class="item ${esc(a.severity)}"><summary><div><div class="title">${esc(a.title)}</div><div class="meta">${esc(a.league_name || '')}${deadline ? ` · by ${esc(fmtTime(deadline))}` : ''}</div></div><span class="sev ${esc(a.severity)}">${esc(a.severity)}</span></summary>
+  const rec = a.body?.action || a.action;
+  return `<details class="item ${esc(a.severity)}"><summary><div><div class="title">${esc(a.title)}</div>${rec ? `<div class="act">${esc(rec)}</div>` : ''}<div class="meta">${esc(a.league_name || '')}${deadline ? ` · by ${esc(fmtTime(deadline))}` : ''}</div></div><span class="sev ${esc(a.severity)}">${esc(a.severity)}</span></summary>
     <dl class="body">${a.body ? `<dt>What changed</dt><dd>${esc(a.body.what_changed)}</dd><dt>Why it matters</dt><dd>${esc(a.body.why)}</dd><dt>Recommended</dt><dd>${esc(a.body.action)}</dd>${a.body.source ? `<dt>Source</dt><dd>${esc(a.body.source.name)} · ${esc(fmtTime(a.body.source.at, { month: 'short', day: 'numeric' }))}</dd>` : ''}${a.body.link ? `<dt>Sleeper</dt><dd><a href="${esc(a.body.link)}" target="_blank" rel="noopener">View in Sleeper</a></dd>` : ''}`
-      : `<dt>Recommended</dt><dd>${esc(a.action)}</dd>${a.gain != null ? `<dt>Impact</dt><dd>${a.category === 'waiver' ? `Value score ${fx(a.gain)}` : `+${fx(a.gain)} projected pts`}</dd>` : ''}<dt>Source</dt><dd>${a.category === 'lineup' ? 'Sleeper rosters + Sleeper projections (unofficial), scored with your league settings' : 'Sleeper rosters + weekly stats, scored with your league settings'}</dd>${a.league_id ? `<dt>Sleeper</dt><dd><a href="https://sleeper.com/leagues/${esc(a.league_id)}" target="_blank" rel="noopener">View in Sleeper</a></dd>` : ''}`}</dl>${extra}</details>`;
+      : `<dt>Recommended</dt><dd>${esc(a.action)}</dd>${a.gain != null ? `<dt>Impact</dt><dd>${a.category === 'waiver' ? `Value score ${fx(a.gain)}` : `${sfx(a.gain)} projected pts`}</dd>` : ''}<dt>Source</dt><dd>${a.category === 'lineup' ? 'Sleeper rosters + Sleeper projections (unofficial), scored with your league settings' : 'Sleeper rosters + weekly stats, scored with your league settings'}</dd>${a.league_id ? `<dt>Sleeper</dt><dd><a href="https://sleeper.com/leagues/${esc(a.league_id)}" target="_blank" rel="noopener">View in Sleeper</a></dd>` : ''}`}</dl>${extra}</details>`;
 }
 const panel = (title, body, right = '') => `<section class="panel"><header><h3>${title}</h3>${right}</header>${body}</section>`;
 const sectionErr = key => (S.errors[key] ? `<div class="banner err small">${esc(errText(S.errors[key]))}</div>` : '');
@@ -352,7 +445,7 @@ function renderTop() {
     <span class="chip ${fresh ? 'live' : 'stale'}" title="Last successful refresh">Updated <b>${esc(ago(st.last_success))}</b></span>
     ${st.leagues.length ? `<label class="row small muted" for="leagueSel">League <select id="leagueSel">${st.leagues.map(l => `<option value="${esc(l.league_id)}" ${l.league_id === S.leagueId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
     <span class="spacer"></span>
-    ${S.leagueId ? `<a class="btn small" href="https://sleeper.com/leagues/${esc(S.leagueId)}" target="_blank" rel="noopener">View in Sleeper</a>` : ''}
+    ${S.leagueId ? `<a class="btn small lg-only" href="https://sleeper.com/leagues/${esc(S.leagueId)}" target="_blank" rel="noopener">View in Sleeper</a>` : ''}
     <button class="btn small primary" data-act="refresh" ${S.busy.refresh ? 'disabled' : ''}>${S.busy.refresh ? 'Refreshing…' : 'Refresh now'}</button>`;
 }
 function currentView() { const h = location.hash.slice(1); return VIEWS.some(v => v[0] === h) ? h : 'dashboard'; }
@@ -389,16 +482,19 @@ function viewDashboard() {
   if (!L) return sectionErr(`league:${S.leagueId}`) + loading('your league');
   const m = L.matchup, lu = L.lineup, me = L.standings.find(s => s.is_me);
   const queue = (ov?.action_queue || []).filter(a => a.league_id === S.leagueId);
-  const urgent = (S.alerts || []).filter(a => !a.simulated && ['new', 'read'].includes(a.status) && a.severity !== 'info' && (!a.league_id || a.league_id === S.leagueId)).slice(0, 4);
+  // The moves block already covers lineup optimisation and flagged starters; list everything else here.
+  const otherActions = queue.filter(a => a.kind !== 'optimize' && !(a.category === 'injury' || ['out', 'bye', 'empty', 'risk'].includes(a.kind)));
+  const urgent = (S.alerts || []).filter(a => !a.simulated && ['new', 'read'].includes(a.status) && a.severity !== 'info' && (!a.league_id || a.league_id === S.leagueId) && !String(a.dedupe_key || '').startsWith('lineup:') && !String(a.dedupe_key || '').startsWith('starter:')).slice(0, 4);
   const myProj = lu?.optimal_total ?? m?.my_projected, oppProj = m?.opp_projected;
   const total = Math.max(1, (myProj || 0) + (oppProj || 0));
   return `<div class="view-title"><h2>${esc(L.league.name)}</h2><span class="muted small">${esc(L.league.format.join(' · '))} · ${esc(L.league.type)} · ${L.league.total_rosters} teams</span></div>
   ${sectionErr(`league:${S.leagueId}`)}
+  ${movesHero(L)}
   <div class="tiles">
     <div class="tile"><span>Record</span><b>${me ? `${me.wins}-${me.losses}${me.ties ? `-${me.ties}` : ''}` : '—'}</b><em>#${me?.rank ?? '—'} of ${L.standings.length}</em></div>
     <div class="tile"><span>Playoff odds</span><b>${me?.playoff_pct != null ? `${me.playoff_pct}%` : '—'}</b><em>${esc(L.strategy?.label || '')} · model</em></div>
     <div class="tile"><span>Points for</span><b>${fx(me?.pf)}</b><em>against ${fx(me?.pa)}</em></div>
-    <div class="tile"><span>Lineup gain</span><b>${lu ? `+${fx(lu.gain)}` : '—'}</b><em>available this week</em></div>
+    <div class="tile"><span>Lineup</span><b class="${lu && lu.gain < 0.05 ? 'good' : ''}">${lu ? (lu.gain < 0.05 ? 'Set' : sfx(lu.gain)) : '—'}</b><em>${lu ? (lu.gain < 0.05 ? 'already optimal' : 'pts available this week') : 'no active week'}</em></div>
   </div>
   <div class="grid cols-2">
     ${panel(`Week ${esc(L.season.display_week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · optimal lineup</span></div><span class="vs">VS</span>
@@ -409,15 +505,36 @@ function viewDashboard() {
     ${panel('Daily briefing', briefingSummary(), `<button class="btn small" data-act="briefing">${S.briefing ? 'Regenerate' : 'Open'}</button>`)}
   </div>
   <div class="grid cols-2">
-    ${panel('Top recommended actions', queue.length ? `<div class="stack">${queue.slice(0, 6).map(a => item(a)).join('')}</div>` : '<p class="muted">Nothing needs your attention in this league right now.</p>')}
-    ${panel('Urgent alerts', urgent.length ? `<div class="stack">${urgent.map(a => item(a)).join('')}</div>` : '<p class="muted">No open critical or important alerts.</p>', '<a class="small" href="#alerts">All alerts</a>')}
+    ${panel('Other opportunities', otherActions.length ? `<div class="stack">${otherActions.slice(0, 5).map(a => item(a)).join('')}</div>` : '<p class="muted small">No waiver or roster moves stand out in this league right now.</p>', '<a class="small" href="#waivers">Waivers</a>')}
+    ${panel('Open alerts', urgent.length ? `<div class="stack">${urgent.map(a => item(a)).join('')}</div>` : '<p class="muted small">No other open critical or important alerts.</p>', '<a class="small" href="#alerts">All alerts</a>')}
   </div>
   ${panel('My starters', lu ? `<div class="grid cols-3">${lu.current.map((p, i) => pcard(p, lu.slots[i])).join('')}</div><div class="small muted">Current lineup projects ${fx(lu.current_total)}; optimal ${fx(lu.optimal_total)}. <a href="#start-sit">Open Start/Sit</a></div>` : '<p class="muted">No active week.</p>')}
   ${sourcesNote(L)}`;
 }
+function movesHero(L) {
+  const lu = L.lineup;
+  if (!lu) return '';
+  const queue = (S.overview?.action_queue || []).filter(a => a.league_id === S.leagueId);
+  const flagged = lu.issues.filter(i => i.type !== 'noproj');
+  const card = p => p && lu.current.concat(lu.bench).find(x => x?.id === p);
+  const issueRow = i => {
+    const p = card(i.player), q = queue.find(a => a.player === i.player && a.title === i.text);
+    return `<div class="item ${esc(i.severity === 'info' ? 'important' : i.severity)}" style="padding:10px 12px"><div class="row" style="justify-content:space-between"><b>${esc(i.text)}</b>${p?.kickoff && !p.locked ? deadlineChip(p.kickoff, 'Kickoff') : ''}</div>${q?.action ? `<div class="act small">${esc(q.action)}</div>` : ''}</div>`;
+  };
+  const hasMoves = (lu.moves || []).length > 0 && lu.gain >= 0.05;
+  const sleeper = `<a class="btn small primary" href="https://sleeper.com/leagues/${esc(S.leagueId)}" target="_blank" rel="noopener">${hasMoves ? 'Make changes in Sleeper' : 'Open in Sleeper'}</a>`;
+  if (!hasMoves && !flagged.length) {
+    return `<section class="panel moves clear"><div class="head"><div><h3>Week ${esc(L.season.display_week ?? '')}</h3><h2>Your lineup is set</h2></div><span class="sev good">optimal</span></div>
+      <p class="small muted" style="margin:0">Your starters are already the highest-projected legal lineup (${fx(lu.current_total)} pts). The next refresh re-checks injuries and projections.</p></section>`;
+  }
+  return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.display_week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
+    ${flagged.length ? `<div class="stack">${flagged.map(issueRow).join('')}</div>` : ''}
+    ${hasMoves ? movesList(lu) : ''}
+    <div class="row">${sleeper}<a class="btn small" href="#start-sit">Compare options</a><span class="small muted">Fantasy GM never changes your lineup; you make the move in Sleeper.</span></div></section>`;
+}
 function briefingSummary() {
   const b = S.briefing;
-  if (!b) return `<p class="small muted">Your briefing is built every morning at ${esc(S.status?.settings?.briefing_time || '07:00')} (${esc(tz())}) and emailed when email is set up. Open it to see today's version.</p>`;
+  if (!b) return `<p class="small muted">Your briefing is built every morning at ${esc(S.status?.settings?.briefing_time || '07:00')} ${esc(tzAbbr(serverTz()))} and emailed when email is set up. Open it to see today's version.</p>`;
   return `<p>${esc(b.executive_summary)}</p><div class="small muted">Built ${esc(fmtTime(b.generated_at))}${b.emailed_at ? ` · emailed ${esc(fmtTime(b.emailed_at))}` : ''}</div>
     ${b.start_sit.length ? `<div class="small"><b>Start/sit:</b> ${b.start_sit.map(s => `${esc(s.league)} +${fx(s.gain)}`).join(' · ')}</div>` : ''}
     ${b.waivers.length ? `<div class="small"><b>Waivers:</b> ${b.waivers.map(w => `${esc(w.league)}: ${esc(w.items[0]?.add)}`).join(' · ')}</div>` : ''}
@@ -437,7 +554,7 @@ function viewAll() {
     <div class="row"><span class="tag">${esc(l.type)}</span>${l.format.map(f => `<span class="tag">${esc(f)}</span>`).join('')}</div>
     <div class="tiles"><div class="tile"><span>Record</span><b>${esc(l.record || '—')}</b><em>#${l.rank ?? '—'} of ${l.teams}</em></div><div class="tile"><span>Playoffs</span><b>${l.playoff_pct != null ? `${l.playoff_pct}%` : '—'}</b><em>model</em></div></div>
     ${l.matchup ? `<div class="small">vs <b>${esc(l.matchup.opponent || '—')}</b>: ${fx(l.matchup.my_projected)} – ${fx(l.matchup.opp_projected)} projected</div>` : ''}
-    <div class="small">${l.issues ? `<span class="tag bad">${l.issues} lineup issue${l.issues > 1 ? 's' : ''}</span>` : '<span class="tag good">lineup OK</span>'} ${l.lineup_gain > 0 ? `<span class="tag">+${fx(l.lineup_gain)} available</span>` : ''}</div>
+    <div class="small">${l.issues ? `<span class="tag bad">${l.issues} starter issue${l.issues > 1 ? 's' : ''}</span>` : l.lineup_gain >= 0.05 ? `<span class="tag warn">Lineup: ${sfx(l.lineup_gain)} pts available</span>` : '<span class="tag good">Lineup set</span>'}</div>
     ${l.top_waiver ? `<div class="small muted">Best add: ${esc(l.top_waiver.name)} (${esc(l.top_waiver.pos)}), score ${fx(l.top_waiver.score)}</div>` : ''}</section>`).join('')}</div>
   ${panel('Action queue', ov.action_queue.length ? `<div class="stack">${ov.action_queue.map(a => item(a)).join('')}</div>` : '<p class="muted">Nothing pending.</p>')}
   ${panel('Rostered by you in one league, available in another', ov.cross_league.length ? `<div class="stack">${ov.cross_league.map(c => `<div class="row">${pcard(c.player, c.player.pos, { metric: 'proj' })}<span class="small muted">Available in <b>${esc(c.available_in)}</b> · you roster him in ${esc(c.rostered_by_you_in)}</span></div>`).join('')}</div>` : '<p class="muted">No useful cross-league pickups right now.</p>')}`;
@@ -470,11 +587,9 @@ function viewStartSit() {
   const A = all.find(p => p.id === S.ss.cmpA), B = all.find(p => p.id === S.ss.cmpB);
   return `<div class="view-title"><h2>Start / Sit</h2><span class="muted small">${esc(L.league.name)} · week ${esc(L.season.display_week)}</span></div>
   ${lu.issues.length ? `<div class="stack">${lu.issues.map(i => `<div class="banner ${i.severity === 'critical' ? 'err' : i.severity === 'important' ? 'warnb' : ''} small"><span class="sev ${i.severity}">${i.severity}</span> ${esc(i.text)}</div>`).join('')}</div>` : ''}
-  <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b>+${fx(lu.gain)}</b><em>${lu.changes.length} change${lu.changes.length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
-  ${lu.changes.length ? panel('Recommended changes', `<div class="stack">${lu.changes.map(c => `<details class="item important"><summary><div><div class="title">Start ${esc(c.start.name)}${c.bench ? ` over ${esc(c.bench.name)}` : ''}</div><div class="meta">+${fx(c.gain)} projected pts${c.start.kickoff ? ` · kickoff ${esc(fmtTime(c.start.kickoff))}` : ''}</div></div><span class="sev important">+${fx(c.gain)}</span></summary>
-    <dl class="body"><dt>${esc(c.start.name)}</dt><dd>${fx(c.start.proj)} proj ${esc(c.start.opp || '')} · avg ${fx(c.start.avg)} · floor ${fx(c.start.floor)} / ceiling ${fx(c.start.ceiling)}${c.start.inj ? ` · ${esc(c.start.inj)}` : ''}</dd>
-    ${c.bench ? `<dt>${esc(c.bench.name)}</dt><dd>${c.bench.bye ? 'On bye' : `${fx(c.bench.proj)} proj ${esc(c.bench.opp || '')}`} · avg ${fx(c.bench.avg)}${c.bench.inj ? ` · ${esc(c.bench.inj)}` : ''}</dd>` : ''}
-    <dt>Deadline</dt><dd>${esc(fmtTime(c.start.kickoff || c.bench?.kickoff))} (player's game lock)</dd><dt>Confidence</dt><dd>${c.gain >= 5 ? 'Clear edge on projections' : 'Small edge; matchup context can override'}</dd><dt>Source</dt><dd>Sleeper projections (unofficial), scored with your league settings</dd></dl></details>`).join('')}</div>`) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
+  <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b class="${lu.gain < 0.05 ? 'good' : ''}">${lu.gain < 0.05 ? 'Set' : sfx(lu.gain)}</b><em>${(lu.moves || []).length} slot change${(lu.moves || []).length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
+  ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
+    <p class="note">${lu.gain >= 5 ? 'Clear edge on projections.' : 'Small edge; matchup context or news can reasonably override it.'} Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: Sleeper projections (unofficial), scored with your league settings.</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
   <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
     <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Proj</th><th>Recommended (${esc(v)})</th><th class="n">Proj</th></tr></thead><tbody>
     ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(c?.proj)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(r?.proj)}</td></tr>`; }).join('')}
@@ -493,10 +608,11 @@ function viewWaivers() {
   ${sectionErr(`w:${key}`)}
   ${W ? `<div class="tiles"><div class="tile"><span>Waiver type</span><b>${esc(W.waiver_type)}</b><em>${W.waiver_priority != null ? `your priority #${W.waiver_priority}` : ''}</em></div>${W.faab ? `<div class="tile"><span>FAAB left</span><b>$${W.faab.remaining}</b><em>of $${W.faab.budget}</em></div>` : ''}<div class="tile"><span>Roster</span><b>${W.roster_count}/${W.roster_limit}</b><em>${W.roster_full ? 'full: adds need a drop' : 'open spot'}</em></div></div>
   <p class="note">${esc(W.waiver_schedule_note)}</p>
-  ${panel('Best available for your team', W.candidates.length ? `<div class="stack">${W.candidates.map((c, i) => `<details class="item ${i < 2 && c.score >= 4 ? 'important' : ''}"><summary><div><div class="title">Add ${esc(c.player.name)} <span class="pos ${esc(c.player.pos)}">${esc(c.player.pos)}</span> <span class="muted small">${esc(c.player.team || '')}</span> ${injPill(c.player.inj)}</div><div class="meta">${c.drop ? `Drop ${esc(c.drop.name)} · ` : ''}+${fx(c.week_gain)} this week · +${fx(c.ros_gain)}/wk rest of season${c.faab_bid ? ` · FAAB $${c.faab_bid.low}–$${c.faab_bid.high}` : ''}</div></div><span class="sev ${c.score >= 4 ? 'important' : 'info'}">${fx(c.score)}</span></summary>
+  ${panel('Best available for your team', W.candidates.length ? `<div class="legend"><span><span class="sev important">4.0+</span> worth a claim</span><span><span class="sev info">1.5</span> marginal</span><span>Score ≈ points per week added to your best lineup (60% rest of season, 40% this week).</span></div>
+    <div class="stack">${W.candidates.map(c => { const thr = S.status?.settings?.waiver_alert_threshold ?? 4; const p = c.player; const out = ['Out', 'IR', 'Sus', 'PUP', 'NFI', 'Doubtful'].includes(p.inj); const flag = out ? `<span class="tag bad">${esc(p.inj)}: helps later, not this week</span>` : p.bye ? '<span class="tag warn">On bye this week</span>' : p.inj === 'Questionable' ? '<span class="tag warn">Questionable</span>' : ''; return `<details class="item ${c.score >= thr ? 'important' : ''}"><summary><div><div class="title">Add ${esc(p.name)} <span class="pos ${esc(p.pos)}">${esc(p.pos)}</span> <span class="muted small">${esc(p.team || '')}</span> ${flag}</div><div class="meta">${c.drop ? `Drop ${esc(c.drop.name)} · ` : ''}${sfx(c.week_gain)} this week · ${sfx(c.ros_gain)}/wk rest of season${c.faab_bid ? ` · FAAB ${money(c.faab_bid)}` : ''}</div></div><span class="sev ${c.score >= thr ? 'important' : 'info'}" title="Value score">${fx(c.score)}</span></summary>
     <dl class="body"><dt>Why</dt><dd>${c.reasons.map(esc).join('; ') || '—'}</dd><dt>Player</dt><dd>${fx(c.player.proj)} proj ${esc(c.player.opp || '')} · avg ${fx(c.player.avg)} over ${c.player.games} games · last: ${(c.player.last || []).map(x => fx(x)).join(', ')}</dd>
-    ${c.drop ? `<dt>Drop</dt><dd>${esc(c.drop.name)} (${esc(c.drop.pos)}) · avg ${fx(c.drop.avg)}</dd>` : ''}${c.faab_bid ? `<dt>FAAB</dt><dd>$${c.faab_bid.low}–$${c.faab_bid.high}. ${esc(c.faab_bid.basis)}</dd>` : ''}
-    <dt>Deadline</dt><dd>Your league's next waiver run (see note above)</dd><dt>Actions</dt><dd><button class="btn small" data-player="${esc(c.player.id)}">Research</button> <a class="btn small" href="https://sleeper.com/leagues/${esc(id)}" target="_blank" rel="noopener">Open league in Sleeper</a></dd></dl></details>`).join('')}</div>` : '<p class="muted">No available player improves your lineup right now.</p>')}
+    ${c.drop ? `<dt>Drop</dt><dd>${esc(c.drop.name)} (${esc(c.drop.pos)}) · avg ${fx(c.drop.avg)}</dd>` : ''}${c.faab_bid ? `<dt>FAAB</dt><dd>${money(c.faab_bid)}. ${esc(c.faab_bid.basis)}</dd>` : ''}
+    <dt>Deadline</dt><dd>Your league's next waiver run (see note above)</dd><dt>Actions</dt><dd><button class="btn small" data-player="${esc(c.player.id)}">Research</button> <a class="btn small" href="https://sleeper.com/leagues/${esc(id)}" target="_blank" rel="noopener">Open league in Sleeper</a></dd></dl></details>`; }).join('')}</div>` : '<p class="muted">No available player improves your lineup right now.</p>')}
   <p class="note">${esc(W.method)}</p>` : loading('waiver analysis')}`;
 }
 function viewTrade() {
@@ -594,6 +710,8 @@ function viewSettings() {
     <label for="bt">Daily briefing time<input id="bt" type="time" value="${esc(s.briefing_time)}"></label><label for="qs">Quiet hours start<input id="qs" type="time" value="${esc(s.quiet_start)}"></label><label for="qe">Quiet hours end<input id="qe" type="time" value="${esc(s.quiet_end)}"></label>
     <label for="ivL">League refresh (min)<input id="ivL" type="number" min="15" max="1440" step="15" value="${s.intervals.league_minutes}"></label><label for="ivI">Injury/projection check (min)<input id="ivI" type="number" min="15" max="1440" step="15" value="${s.intervals.injury_minutes}"></label><label for="ivG">Game-window checks (min)<input id="ivG" type="number" min="15" max="240" step="15" value="${s.intervals.gameday_minutes}"></label>
     <label for="thL">Lineup alert threshold (pts)<input id="thL" type="number" min="0.5" step="0.5" value="${s.lineup_alert_threshold}"></label><label for="thW">Waiver alert threshold (score)<input id="thW" type="number" min="1" step="0.5" value="${s.waiver_alert_threshold}"></label></div>
+    ${DEVICE_TZ && DEVICE_TZ !== s.timezone ? `<div class="banner warnb small row">This device is in <b>${esc(DEVICE_TZ)}</b> (${esc(tzAbbr(DEVICE_TZ))}), but your briefing and quiet hours run on <b>${esc(s.timezone)}</b>.<button type="button" class="btn small" data-act="usedevicetz">Use this device's time zone</button></div>` : ''}
+    <p class="note">Times on this page are shown in your device's time zone (${esc(tzAbbr())}). The time zone above sets when the daily briefing and quiet hours run.</p>
     <p class="note">Checks run every 15 minutes on the server; game windows run from 3 hours before each kickoff to 4 hours after. Critical alerts ignore quiet hours; important ones wait for the morning briefing.</p>`)}
   ${panel('Alert types', `<div class="row">${tog('enEmail', 'Email notifications', s.email_enabled)}${tog('sevC', 'Critical alerts', s.severities.critical)}${tog('sevI', 'Important alerts', s.severities.important)}</div>
     <div class="row">${['injury', 'lineup', 'waiver', 'transaction'].map(c => tog(`cat_${c}`, c[0].toUpperCase() + c.slice(1), s.categories[c] !== false)).join('')}</div>
@@ -647,7 +765,12 @@ document.addEventListener('submit', async e => {
   if (f.id === 'setupForm') {
     const u = $('#username').value.trim(); if (!u) return;
     S.busy.setup = true; S.setupErr = null; render();
-    try { await act('gm_setup', { username: u }); await S.mcp.invalidate(SERVER).catch(() => {}); S.overview = null; loadAlerts(); }
+    try {
+      await act('gm_setup', { username: u });
+      // Run the briefing and quiet hours on the time zone of the device that set things up.
+      if (DEVICE_TZ) await act('gm_settings_update', { timezone: DEVICE_TZ }).catch(() => {});
+      await S.mcp.invalidate(SERVER).catch(() => {}); S.overview = null; loadAlerts();
+    }
     catch (err) { S.setupErr = errText(err); }
     S.busy.setup = false; render();
   }
@@ -737,6 +860,7 @@ document.addEventListener('click', async e => {
     S.busy.refresh = false; return render();
   }
   if (a === 'scout') return scout();
+  if (a === 'usedevicetz') { const sel = $('#tzSel'); if (sel && DEVICE_TZ) { sel.value = DEVICE_TZ; $('#settingsForm').requestSubmit(); } return; }
 });
 function alertErr(err) { S.simResult = errText(err); }
 

@@ -50,7 +50,7 @@ check('schema.js matches schema.sql', SCHEMA === readFileSync(new URL('../schema
   const after = localParts(new Date('2026-11-01T06:30:00Z'), 'America/New_York');
   check('DST: 1:30 EDT then 1:30 EST on fall-back day', before.h === 1 && after.h === 1 && before.mi === 30 && after.mi === 30);
   check('quiet hours wrap midnight', inWindow(23 * 60, '22:30', '07:00') && inWindow(60, '22:30', '07:00') && !inWindow(12 * 60, '22:30', '07:00'));
-  const s = { ...DEFAULT_SETTINGS };
+  const s = { ...DEFAULT_SETTINGS, timezone: 'America/New_York' };
   const night = Date.parse('2026-11-20T04:00:00Z'); // 11pm ET
   check('routing: important held during quiet hours, critical sent', route(s, { severity: 'important', category: 'lineup' }, night) === 'queued_digest' && route(s, { severity: 'critical', category: 'lineup' }, night) === 'send');
   check('routing: info always goes to digest', route(s, { severity: 'info', category: 'transaction' }, Date.parse('2026-11-20T17:00:00Z')) === 'queued_digest');
@@ -105,6 +105,13 @@ check('A5 locked starter kept in optimal lineup', lu.optimal.some(p => p?.id ===
 check('A5 locked bench player not recommended', !lu.optimal.some(p => p?.id === MY.lockedBench));
 check('A5 optimal lineup respects eligibility', lu.optimal.every((p, i) => !p || eligible(lu.raw_slots[i], [p.pos])));
 check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.bench?.id === MY.wr1), `gain ${lu.gain}`);
+{
+  const ks = lu.moves.flatMap(m => [m.out, m.in]).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort();
+  check('lineup act_by = earliest kickoff among every player the moves touch', lu.moves.length > 0 && lu.act_by === ks[0], `${lu.moves.length} moves, act by ${lu.act_by}`);
+  const applied = lu.current.map(p => p?.id ?? null);
+  for (const m of lu.moves) applied[m.index] = m.in?.id ?? null;
+  check('slot moves turn the current lineup into the optimal one', lu.moves.every(m => (lu.current[m.index]?.id ?? null) === (m.out?.id ?? null)) && applied.every((id, i) => id === (lu.optimal[i]?.id ?? null)));
+}
 check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
@@ -145,7 +152,7 @@ const sim = await call('gm_simulate_event', { league_id: 'L2' });
 check('A8 simulated starter-out creates a critical alert', sim.created >= 1, `${sim.simulated_player.name}`);
 const simAlert = (await call('gm_alerts')).alerts.find(a => a.simulated && a.body.player?.id === sim.simulated_player.id);
 check('A8 simulated alert is critical and marked TEST', simAlert?.severity === 'critical' && simAlert.title.startsWith('[TEST]'));
-const hour = localParts(new Date(), 'America/New_York').minutes;
+const hour = localParts(new Date(), DEFAULT_SETTINGS.timezone).minutes;
 const quiet = inWindow(hour, DEFAULT_SETTINGS.quiet_start, DEFAULT_SETTINGS.quiet_end);
 check('A9 critical alert email delivered via Resend (mocked)', net.emails.length > emailsBefore && net.emails.at(-1).text.includes('[CRITICAL TEST]') && net.emails.at(-1).to[0] === 'me@example.com', quiet ? '(quiet hours: critical still sends)' : '');
 const sim2 = await call('gm_simulate_event', { league_id: 'L2' });

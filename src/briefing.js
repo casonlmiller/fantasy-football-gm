@@ -1,6 +1,6 @@
 // Daily GM briefing: built deterministically from current data, stored per local
 // date, emailed once (idempotent across cron ticks).
-import { loadShared, buildContext, leagueActions, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
+import { loadShared, buildContext, leagueActions, lineupMoveText, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
 import { activeLeagues, getSettings, kvGet, kvPut } from './store.js';
 import { localParts, hhmmToMin, nowIso, formatLocal } from './time.js';
 import { deliver } from './notify.js';
@@ -22,6 +22,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
       lineupDecisions++;
       out.start_sit.push({ league: ctx.league.name, league_id: ctx.leagueId, gain: lineup.gain, current_total: lineup.current_total, optimal_total: lineup.optimal_total,
         changes: lineup.changes.map(c => ({ start: c.start.name, start_proj: c.start.proj, start_opp: c.start.opp, bench: c.bench?.name || null, bench_proj: c.bench?.proj ?? null, gain: c.gain, kickoff: c.start.kickoff })),
+        moves_text: lineupMoveText(lineup), act_by: lineup.act_by,
         posture: lineup.posture, posture_note: lineup.posture_note });
     }
     const topW = waivers.candidates.slice(0, 3);
@@ -63,7 +64,7 @@ export function briefingEmail(b, tz, dashboardUrl) {
   <div style="font-size:12px;color:#8b8d98;letter-spacing:.08em;text-transform:uppercase">Fantasy GM · Daily briefing · ${esc(b.local_date)}${b.season?.display_week ? ` · Week ${b.season.display_week}` : ''}</div>
   <p style="font-size:16px;color:#f1f1f3;line-height:1.5">${esc(b.executive_summary)}</p>`;
   if (b.actions.length) html += h('Action required') + li(b.actions.filter(a => a.severity !== 'info').slice(0, 10).map(a => `<li>${sev[a.severity]} <b>${esc(a.league_name)}</b>: ${esc(a.title)} — ${esc(a.action)}${a.deadline ? ` <span style="color:#8b8d98">(by ${esc(formatLocal(a.deadline, tz))})</span>` : ''}</li>`));
-  if (b.start_sit.length) html += h('Start / sit') + li(b.start_sit.map(s => `<li><b>${esc(s.league)}</b> (+${s.gain} proj): ${s.changes.map(c => `start ${esc(c.start)} (${c.start_proj ?? '—'}${c.start_opp ? ` ${esc(c.start_opp)}` : ''})${c.bench ? ` over ${esc(c.bench)} (${c.bench_proj ?? '—'})` : ''}`).join('; ') || 'resolve flagged starters'}${s.posture_note ? `<br><span style="color:#8b8d98">${esc(s.posture_note)}</span>` : ''}</li>`));
+  if (b.start_sit.length) html += h('Start / sit') + li(b.start_sit.map(s => `<li><b>${esc(s.league)}</b> (+${s.gain} proj): ${s.changes.length ? esc(s.moves_text) : 'resolve flagged starters'}${s.posture_note ? `<br><span style="color:#8b8d98">${esc(s.posture_note)}</span>` : ''}</li>`));
   if (b.waivers.length) html += h('Waiver opportunities') + li(b.waivers.map(w => `<li><b>${esc(w.league)}</b>: ${w.items.map(i => `${esc(i.add)}${i.drop ? ` (drop ${esc(i.drop)})` : ''}${i.bid ? ` FAAB $${i.bid.low}–${i.bid.high}` : ''}`).join(' · ')}</li>`));
   if (b.trades.length) html += h('Trade ideas') + li(b.trades.map(t => `<li><b>${esc(t.league)}</b>: give ${esc(t.give)} for ${esc(t.get)} with ${esc(t.partner)} (you +${t.your_gain}, them +${t.their_gain}/wk · ${esc(t.fairness)})</li>`));
   if (b.injuries.length) html += h('Injuries on your rosters') + li(b.injuries.map(i => `<li>${esc(i.player)} (${esc(i.pos)}, ${esc(i.team)}) — ${esc(i.status)}${i.body ? `, ${esc(i.body)}` : ''} · ${esc(i.league)}${i.starting ? ' · <b>starting</b>' : ''}</li>`));

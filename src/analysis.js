@@ -176,6 +176,9 @@ export function lineupAnalysis(ctx, opponentProjected) {
     ir: (r.reserve || []).map(pid => card(ctx, pid)), taxi: (r.taxi || []).map(pid => card(ctx, pid)),
     current_total: opt.current_total, optimal_total: opt.optimal_total, gain: opt.gain,
     changes: opt.changes.map(c => ({ start: card(ctx, c.start), bench: c.bench ? card(ctx, c.bench) : null, gain: c.gain })),
+    moves: opt.moves.map(m => ({ slot: slotLabel(m.slot), raw_slot: m.slot, index: m.index, out: m.out ? card(ctx, m.out) : null, in: m.in ? card(ctx, m.in) : null, moved: m.moved, gain: m.gain })),
+    // The lineup must be set before the FIRST kickoff among every player the changes touch.
+    act_by: opt.moves.flatMap(m => [m.out, m.in]).filter(Boolean).map(pid => ctx.pinfo(pid)).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort()[0] || null,
     locked: opt.locked, issues,
     variants: {
       safe: { starters: safe.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), floor_total: sumBy(safe.optimal, 'floor'), proj_total: sumBy(safe.optimal, 'proj') },
@@ -564,6 +567,14 @@ export async function leagueDashboard(env, leagueId, shared) {
 }
 
 /** Ranked actions for one league (used by overview, briefing and alerts). */
+/** "Bench A, B · Start C (TE), D (FLEX)" from slot-level moves. */
+export function lineupMoveText(lineup) {
+  const outs = lineup.moves.filter(m => m.out && !lineup.moves.some(x => x.in?.id === m.out.id)).map(m => m.out.name);
+  const ins = lineup.moves.filter(m => m.in && !m.moved).map(m => `${m.in.name} (${m.slot})`);
+  const shifts = lineup.moves.filter(m => m.in && m.moved).map(m => `move ${m.in.name} to ${m.slot}`);
+  return [outs.length && `Bench ${outs.join(', ')}`, ins.length && `Start ${ins.join(', ')}`, shifts.length && shifts.join(', ')].filter(Boolean).join(' · ') || 'No changes';
+}
+
 export function leagueActions(ctx, settings) {
   const actions = [];
   const matchup = matchupInfo(ctx);
@@ -575,7 +586,7 @@ export function leagueActions(ctx, settings) {
       const backup = !repl && is.slot ? lineup.bench.filter(b => b && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
         .sort((a, b) => (b.proj ?? b.avg ?? 0) - (a.proj ?? a.avg ?? 0))[0] : null;
       const fallback = is.type === 'risk'
-        ? `Still your best start. Check ${ctx.pinfo(is.player)?.name}'s status before kickoff${backup ? `; best bench backup: ${backup.name} (${backup.proj ?? '—'} proj)` : ''}`
+        ? `Still your best start; check the status before kickoff${backup ? `; best bench backup: ${backup.name} (${backup.proj ?? '—'} proj)` : ''}`
         : backup ? `Start ${backup.name} (${backup.proj ?? '—'} proj) instead` : 'Find a replacement (no eligible bench option)';
       actions.push({ severity: is.severity, category: is.type === 'risk' ? 'injury' : 'lineup', kind: is.type, player: is.player,
         title: is.text, action: repl ? `Start ${repl.start.name} (${repl.start.proj ?? '—'} proj) instead` : fallback, gain: repl?.gain ?? null,
@@ -583,8 +594,8 @@ export function leagueActions(ctx, settings) {
     }
     if (lineup.gain >= (settings?.lineup_alert_threshold ?? 3)) {
       actions.push({ severity: 'important', category: 'lineup', kind: 'optimize', title: `Lineup can gain +${lineup.gain} projected pts`,
-        action: lineup.changes.map(c => `Start ${c.start.name}${c.bench ? ` over ${c.bench.name}` : ''} (${c.gain >= 0 ? '+' : ''}${c.gain})`).join('; '), gain: lineup.gain,
-        deadline: lineup.changes.map(c => c.start.kickoff || c.bench?.kickoff).filter(Boolean).sort()[0] || null,
+        action: lineupMoveText(lineup), gain: lineup.gain, moves: lineup.moves,
+        deadline: lineup.act_by,
         fingerprint: lineup.changes.map(c => `${c.start.id}>${c.bench?.id}`).sort().join(',') });
     }
   }
@@ -592,7 +603,7 @@ export function leagueActions(ctx, settings) {
   const top = wv.candidates[0];
   if (top && top.score >= (settings?.waiver_alert_threshold ?? 4)) {
     actions.push({ severity: 'important', category: 'waiver', kind: 'waiver', player: top.player.id, title: `Add ${top.player.name} (${top.player.pos}, ${top.player.team})`,
-      action: `${top.drop ? `Drop ${top.drop.name}. ` : ''}${top.reasons[0] || ''}${top.faab_bid ? `. Suggested FAAB $${top.faab_bid.low}–$${top.faab_bid.high}` : ''}`, gain: top.score, deadline: null });
+      action: `${top.drop ? `Drop ${top.drop.name}. ` : ''}${top.reasons[0] || ''}${top.faab_bid ? `. Suggested FAAB ${top.faab_bid.low === top.faab_bid.high ? `$${top.faab_bid.low}` : `$${top.faab_bid.low}–$${top.faab_bid.high}`}` : ''}`, gain: top.score, deadline: null });
   } else if (top) {
     actions.push({ severity: 'info', category: 'waiver', kind: 'waiver', player: top.player.id, title: `Best available: ${top.player.name} (${top.player.pos})`, action: top.reasons[0] || '', gain: top.score });
   }
