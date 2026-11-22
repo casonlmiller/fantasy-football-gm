@@ -490,9 +490,9 @@ function connectionScreen() {
   ${S.conn === 'nomcp' ? '<div class="banner warnb">This view cannot use connectors. Open the artifact in claude.ai (web, desktop or mobile app) while signed in.</div>' : ''}
   <div class="grid cols-2">
   ${panel('How this app is wired', `<p class="small">This dashboard can't reach the internet directly, so it reads everything through <b>your own backend</b>: a small Cloudflare Worker that pulls Sleeper data, runs the analysis on a schedule and sends your email alerts. Claude connects to it as a custom connector.</p>
-    <ol class="steps small"><li>Deploy the Worker (instructions in the chat where this dashboard was built).</li>
+    <ol class="steps small"><li><b>Invited by a league-mate?</b> They sent you a personal connector URL; use that. Otherwise, deploy the Worker first (see the project README).</li>
     <li>In claude.ai open <b>Customize → Connectors → Add custom connector</b>.</li>
-    <li>Name it exactly <code>${SERVER}</code> and paste your connector URL: <code>https://&lt;your-worker&gt;.workers.dev/mcp/&lt;ACCESS_TOKEN&gt;</code></li>
+    <li>Name it exactly <code>${SERVER}</code> and paste your connector URL: <code>https://&lt;worker&gt;.workers.dev/mcp/&lt;your token&gt;</code>. Leave OAuth empty.</li>
     <li>Reload this page and choose <b>Allow</b> when Claude asks whether the page may use the connector.</li></ol>`)}
   ${panel('What it never does', `<p class="small">The backend only reads Sleeper's public API. It cannot set lineups, add or drop players, submit claims or trades, and it never asks for your Sleeper password.</p>`)}
   </div>`;
@@ -726,6 +726,37 @@ function viewAlerts() {
   ${S.alerts ? (list.length ? `<div class="stack">${list.map(a => item(a, `<div class="row" style="padding:0 12px 12px"><span class="small muted">Status: <b>${esc(a.status)}</b> · ${esc(fmtTime(a.created_at, { month: 'short', day: 'numeric' }))} · notification: ${esc(a.notify_state || 'pending')}</span><span class="spacer" style="flex:1"></span>${['read', 'acknowledged', 'completed', 'dismissed'].map(s => `<button class="btn small" data-alert="${esc(a.id)}" data-astatus="${s}" ${a.status === s ? 'disabled' : ''}>${s === 'read' ? 'Mark read' : s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`)).join('')}</div>` : '<p class="muted">No alerts here.</p>') : loading('alerts')}
   <p class="note">Statuses are your own bookkeeping. Marking an alert completed does not mean anything changed in Sleeper; the next refresh checks your real lineup and roster.</p>`;
 }
+// Each person picks how alerts reach them: in the dashboard only, email, and/or their own Discord webhook.
+function notificationsPanel(st) {
+  const n = st.notifications || {}, ch = Object.fromEntries((st.channels || []).map(c => [c.name, c]));
+  const state = c => (c?.enabled ? '<span class="tag good">on</span>' : '<span class="tag">off</span>');
+  const inAppOnly = !ch.email?.enabled && !ch.discord?.enabled;
+  return panel('Notifications', `<form id="notifyForm" class="stack">
+    <p class="small muted" style="margin:0">Alerts always appear here in the dashboard. Add email or Discord to get them pushed to you too.${inAppOnly ? ' <b>Right now you get alerts in the dashboard only.</b>' : ''}</p>
+    <div class="form">
+      <label for="nEmail"><span class="row" style="gap:6px">Email ${state(ch.email)}</span><input id="nEmail" type="text" inputmode="email" autocomplete="email" placeholder="${n.owner_fallback_email ? 'Using the server default address' : 'you@example.com'}" value="${esc(n.email || '')}"></label>
+      <label for="nDiscord"><span class="row" style="gap:6px">Discord webhook ${state(ch.discord)}</span><input id="nDiscord" type="text" autocomplete="off" placeholder="${n.discord_webhook ? `Saved: ${esc(n.discord_webhook)}` : 'https://discord.com/api/webhooks/…'}"></label>
+    </div>
+    ${n.email_needs_domain ? '<div class="banner warnb small">Email to you needs the owner to verify a sending domain in Resend first. Discord works right away.</div>' : ''}
+    <p class="note">Discord: in your server, open a channel's settings → Integrations → Webhooks → New Webhook → Copy Webhook URL, then paste it above. Leave a field empty to keep what's saved.</p>
+    <div class="row"><button class="btn primary small" ${S.busy.notify ? 'disabled' : ''}>${S.busy.notify ? 'Saving…' : 'Save notifications'}</button>${n.email ? '<button type="button" class="btn small" data-act="clearemail">Remove email</button>' : ''}${n.discord_webhook ? '<button type="button" class="btn small" data-act="cleardiscord">Remove Discord</button>' : ''}${S.notifyMsg ? `<span class="small muted">${esc(S.notifyMsg)}</span>` : ''}</div>
+  </form>`);
+}
+// Owner only: invite league-mates, see who has access, revoke or replace links.
+function peoplePanel() {
+  if (!S.people && !S.busy.people) { S.busy.people = true; call('gm_admin_users', {}, { fresh: true }).then(d => { S.people = d.users; }).catch(e => { S.errors.people = e; }).finally(() => { S.busy.people = false; render(); }); }
+  const inv = S.invite;
+  return panel('People', `<p class="small muted" style="margin:0">Invite league-mates to use this GM with their own Sleeper account. Each person gets a private link; their leagues, alerts and settings are their own.</p>
+    <form id="inviteForm" class="row"><input id="invName" type="text" placeholder="Their name" aria-label="Name of the person to invite" maxlength="40" style="flex:1;min-width:160px"><button class="btn primary small" ${S.busy.invite ? 'disabled' : ''}>${S.busy.invite ? 'Creating…' : 'Create invite link'}</button></form>
+    ${inv?.error ? `<div class="banner err small">${esc(inv.error)}</div>` : ''}
+    ${inv?.connector_url ? `<div class="banner small stack"><b>Send this to ${esc(inv.name)} privately. It's shown only once.</b>
+      <div class="row"><code id="invUrl" style="flex:1">${esc(inv.connector_url)}</code><button type="button" class="btn small" data-copy="invUrl">Copy</button></div>
+      <ol class="steps">${inv.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+      <span class="muted">Also share the dashboard with them from this page's Share menu.</span></div>` : ''}
+    ${sectionErr('people')}
+    ${S.people ? `<div class="scroll"><table><thead><tr><th>Name</th><th>Sleeper</th><th class="n">Leagues</th><th>Last seen</th><th></th></tr></thead><tbody>${S.people.map(p => `<tr><td><b>${esc(p.name)}</b>${p.is_admin ? ' <span class="tag">owner</span>' : ''}${p.disabled ? ' <span class="tag bad">revoked</span>' : ''}</td><td>${esc(p.sleeper_username || '—')}</td><td class="n">${p.leagues}</td><td class="small muted">${p.last_seen_at ? esc(ago(p.last_seen_at)) : 'never'}</td>
+      <td>${p.is_admin ? '' : `<div class="row" style="justify-content:flex-end">${p.disabled ? `<button type="button" class="btn small" data-restore="${esc(p.id)}">Restore</button>` : `<button type="button" class="btn small" data-revoke="${esc(p.id)}">Revoke</button>`}<button type="button" class="btn small" data-reissue="${esc(p.id)}" data-name="${esc(p.name)}">New link</button></div>`}</td></tr>`).join('')}</tbody></table></div>` : loading('people')}`);
+}
 function viewSettings() {
   const st = S.status;
   if (!st) return loading('settings');
@@ -743,19 +774,20 @@ function viewSettings() {
     <div class="row"><input id="newUser" type="text" placeholder="Change Sleeper username" aria-label="Sleeper username"><button type="button" class="btn small" data-act="resetup">Re-run discovery</button><button type="button" class="btn small" data-act="fullrefresh" ${S.busy.refresh ? 'disabled' : ''}>Full rebuild (stats & history)</button></div>`)}
   ${panel('Schedule & delivery', `<div class="form"><label for="tzSel">Time zone<select id="tzSel">${zones.map(z => `<option ${z === s.timezone ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
     <label for="bt">Daily briefing time<input id="bt" type="time" value="${esc(s.briefing_time)}"></label><label for="qs">Quiet hours start<input id="qs" type="time" value="${esc(s.quiet_start)}"></label><label for="qe">Quiet hours end<input id="qe" type="time" value="${esc(s.quiet_end)}"></label>
-    <label for="ivL">League refresh (min)<input id="ivL" type="number" min="15" max="1440" step="15" value="${s.intervals.league_minutes}"></label><label for="ivI">Injury/projection check (min)<input id="ivI" type="number" min="15" max="1440" step="15" value="${s.intervals.injury_minutes}"></label><label for="ivG">Game-window checks (min)<input id="ivG" type="number" min="15" max="240" step="15" value="${s.intervals.gameday_minutes}"></label>
+    ${st.is_admin ? `<label for="ivL">League refresh (min)<input id="ivL" type="number" min="15" max="1440" step="15" value="${s.intervals.league_minutes}"></label><label for="ivI">Injury/projection check (min)<input id="ivI" type="number" min="15" max="1440" step="15" value="${s.intervals.injury_minutes}"></label><label for="ivG">Game-window checks (min)<input id="ivG" type="number" min="15" max="240" step="15" value="${s.intervals.gameday_minutes}"></label>` : ''}
     <label for="thL">Lineup alert threshold (pts)<input id="thL" type="number" min="0.5" step="0.5" value="${s.lineup_alert_threshold}"></label><label for="thW">Waiver alert threshold (score)<input id="thW" type="number" min="1" step="0.5" value="${s.waiver_alert_threshold}"></label></div>
     ${DEVICE_TZ && DEVICE_TZ !== s.timezone ? `<div class="banner warnb small row">This device is in <b>${esc(DEVICE_TZ)}</b> (${esc(tzAbbr(DEVICE_TZ))}), but your briefing and quiet hours run on <b>${esc(s.timezone)}</b>.<button type="button" class="btn small" data-act="usedevicetz">Use this device's time zone</button></div>` : ''}
     <p class="note">Times on this page are shown in your device's time zone (${esc(tzAbbr())}). The time zone above sets when the daily briefing and quiet hours run.</p>
-    <p class="note">Checks run every 15 minutes on the server; game windows run from 3 hours before each kickoff to 4 hours after. Critical alerts ignore quiet hours; important ones wait for the morning briefing.</p>`)}
-  ${panel('Alert types', `<div class="row">${tog('enEmail', 'Email notifications', s.email_enabled)}${tog('sevC', 'Critical alerts', s.severities.critical)}${tog('sevI', 'Important alerts', s.severities.important)}</div>
+    <p class="note">Checks run every 15 minutes on the server; game windows run from 3 hours before each kickoff to 4 hours after.${st.is_admin ? ' Refresh intervals apply to everyone who uses this GM.' : ''} Critical alerts ignore quiet hours; important ones wait for the morning briefing.</p>`)}
+  ${panel('Alert types', `<div class="row">${tog('enEmail', 'Push notifications (email / Discord)', s.email_enabled)}${tog('sevC', 'Critical alerts', s.severities.critical)}${tog('sevI', 'Important alerts', s.severities.important)}</div>
     <div class="row">${['injury', 'lineup', 'waiver', 'transaction'].map(c => tog(`cat_${c}`, c[0].toUpperCase() + c.slice(1), s.categories[c] !== false)).join('')}</div>
     <div class="stack">${st.leagues.map(l => { const p = s.league_prefs[l.league_id] || {}; return `<div class="row small"><b style="min-width:180px">${esc(l.name)}</b>${tog(`lm_${l.league_id}`, 'Mute', p.muted)}${tog(`lc_${l.league_id}`, 'Critical', p.critical !== false)}${tog(`li_${l.league_id}`, 'Important', p.important !== false)}</div>`; }).join('')}</div>`)}
   <div class="row"><button class="btn primary" ${S.busy.save ? 'disabled' : ''}>${S.busy.save ? 'Saving…' : 'Save settings'}</button>${S.saveMsg ? `<span class="small muted">${esc(S.saveMsg)}</span>` : ''}</div>
   </form>
+  ${notificationsPanel(st)}
+  ${st.is_admin ? peoplePanel() : ''}
   <div class="grid cols-2">
-  ${panel('Notification channels', `${st.channels.map(c => `<div class="small">${esc(c.name)}: ${c.enabled ? '<span class="tag good">configured</span>' : `<span class="tag">off</span> <span class="muted">needs ${esc(c.missing.join(', '))} (server secrets)</span>`}</div>`).join('')}
-    <div class="row"><button class="btn small" data-act="testnotify" ${S.busy.test ? 'disabled' : ''}>Send test notification</button><button class="btn small" data-act="sendbriefing" ${S.busy.sendb ? 'disabled' : ''}>Email today's briefing now</button></div>${S.testMsg ? `<div class="small">${esc(S.testMsg)}</div>` : ''}
+  ${panel('Deliveries', `<div class="row"><button class="btn small" data-act="testnotify" ${S.busy.test ? 'disabled' : ''}>Send test notification</button><button class="btn small" data-act="sendbriefing" ${S.busy.sendb ? 'disabled' : ''}>Send today's briefing now</button></div>${S.testMsg ? `<div class="small">${esc(S.testMsg)}</div>` : ''}
     <table><thead><tr><th>Recent deliveries</th><th></th><th></th></tr></thead><tbody>${st.recent_deliveries.map(d => `<tr><td>${esc(d.kind)} · ${esc(d.channel)}</td><td>${d.ok ? '<span class="tag good">sent</span>' : `<span class="tag bad">failed</span>`}</td><td class="small muted">${esc(fmtTime(d.attempted_at, { month: 'short', day: 'numeric' }))}${d.ok ? '' : ` · ${esc((d.detail || '').slice(0, 80))}`}</td></tr>`).join('') || '<tr><td class="muted" colspan="3">None yet</td></tr>'}</tbody></table>`)}
   ${panel('Refresh history', `<div class="scroll"><table><thead><tr><th>Job</th><th>When</th><th>Result</th></tr></thead><tbody>${st.refresh_history.map(h => { let d = {}; try { d = JSON.parse(h.detail || '{}'); } catch {} const failed = d.failed || d.refresh?.failed || []; return `<tr><td>${esc(h.job)} <span class="muted small">${esc(h.trigger)}</span></td><td class="small">${esc(fmtTime(h.started_at, { month: 'short', day: 'numeric' }))}</td><td>${h.ok === 1 ? '<span class="tag good">ok</span>' : h.ok === 0 ? `<span class="tag bad">partial</span> <span class="small muted">${esc(failed.map(f => `${f.step}: ${f.error}`).join('; ').slice(0, 140))}</span>` : '<span class="tag">running</span>'}</td></tr>`; }).join('')}</tbody></table></div>`)}
   </div>
@@ -814,12 +846,25 @@ document.addEventListener('submit', async e => {
     try { S.research.results = (await call('gm_player_search', { query: S.research.q })).results; S.errors.search = null; } catch (err) { S.errors.search = err; }
     render();
   }
+  if (f.id === 'notifyForm') {
+    const patch = {}, em = $('#nEmail').value.trim(), dw = $('#nDiscord').value.trim();
+    if (em !== (S.status?.notifications?.email || '')) patch.email = em;
+    if (dw) patch.discord_webhook = dw;
+    return saveNotifications(patch);
+  }
+  if (f.id === 'inviteForm') {
+    const name = $('#invName').value.trim(); if (!name) return;
+    S.busy.invite = true; S.invite = null; render();
+    try { S.invite = { ...(await act('gm_admin_invite', { name })), name }; S.people = null; }
+    catch (err) { S.invite = { error: errText(err) }; }
+    S.busy.invite = false; return render();
+  }
   if (f.id === 'settingsForm') {
     const st = S.status, v = id => document.getElementById(id), patch = {
       timezone: v('tzSel').value, briefing_time: v('bt').value, quiet_start: v('qs').value, quiet_end: v('qe').value, email_enabled: v('enEmail').checked,
       severities: { critical: v('sevC').checked, important: v('sevI').checked },
       categories: Object.fromEntries(['injury', 'lineup', 'waiver', 'transaction'].map(c => [c, v(`cat_${c}`).checked])),
-      intervals: { league_minutes: +v('ivL').value, injury_minutes: +v('ivI').value, gameday_minutes: +v('ivG').value },
+      ...(v('ivL') ? { intervals: { league_minutes: +v('ivL').value, injury_minutes: +v('ivI').value, gameday_minutes: +v('ivG').value } } : {}),
       lineup_alert_threshold: +v('thL').value, waiver_alert_threshold: +v('thW').value,
       league_prefs: Object.fromEntries(st.leagues.map(l => [l.league_id, { muted: v(`lm_${l.league_id}`).checked, critical: v(`lc_${l.league_id}`).checked, important: v(`li_${l.league_id}`).checked }])),
     };
@@ -829,6 +874,18 @@ document.addEventListener('submit', async e => {
     S.busy.save = false; render();
   }
 });
+async function saveNotifications(patch) {
+  if (!Object.keys(patch).length) { S.notifyMsg = 'Nothing to change.'; return render(); }
+  S.busy.notify = true; S.notifyMsg = null; render();
+  try {
+    const next = await act('gm_settings_update', patch);
+    S.status = { ...S.status, notifications: next.notifications };
+    await S.mcp.invalidate(SERVER, 'gm_status').catch(() => {});
+    S.status = (await call('gm_status', {}, { fresh: true })) || S.status;
+    S.notifyMsg = 'Saved. Use "Send test notification" below to check it.';
+  } catch (err) { S.notifyMsg = errText(err); }
+  S.busy.notify = false; render();
+}
 async function openPlayer(id) {
   location.hash = 'player-research';
   S.research.profile = null; S.research.scouting = null; S.research.leagueView = S.leagueId; render();
@@ -844,6 +901,24 @@ document.addEventListener('click', async e => {
   if (t.dataset.variant) { S.ss.variant = t.dataset.variant; return render(); }
   if (t.dataset.wpos !== undefined) { S.wPos = t.dataset.wpos; return render(); }
   if (t.dataset.afilter) { S.alertFilter = t.dataset.afilter; return render(); }
+  if (t.dataset.copy) {
+    const el = document.getElementById(t.dataset.copy), text = el?.textContent || '';
+    try { await navigator.clipboard.writeText(text); t.textContent = 'Copied'; }
+    catch { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); t.textContent = 'Selected: press Ctrl+C'; }
+    return;
+  }
+  if (t.dataset.revoke || t.dataset.restore) {
+    t.disabled = true;
+    try { await act('gm_admin_revoke', t.dataset.revoke ? { id: t.dataset.revoke } : { id: t.dataset.restore, restore: true }); } catch (err) { S.errors.people = err; }
+    S.people = null; return render();
+  }
+  if (t.dataset.reissue) {
+    t.disabled = true;
+    try { S.invite = { ...(await act('gm_admin_reissue', { id: t.dataset.reissue })), name: t.dataset.name }; } catch (err) { S.invite = { error: errText(err) }; }
+    S.people = null; return render();
+  }
+  if (t.dataset.act === 'clearemail') return saveNotifications({ email: '' });
+  if (t.dataset.act === 'cleardiscord') return saveNotifications({ discord_webhook: '' });
   if (t.dataset.themepick || t.dataset.accentpick) {
     S.appearance = { ...S.appearance, ...(t.dataset.themepick ? { theme: t.dataset.themepick } : { accent: t.dataset.accentpick }) };
     saveAppearance(S.appearance); applyAppearance(S.appearance); return render();

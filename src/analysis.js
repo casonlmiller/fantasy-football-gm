@@ -19,9 +19,8 @@ export function seasonContext(state) {
 }
 
 export async function loadShared(env) {
-  const [state, settings, players, me] = await Promise.all([
-    kvGet(env, 'nfl_state'), getSettings(env), blobGet(env, 'players', {}), kvGet(env, 'sleeper_user'),
-  ]);
+  const [state, settings, players] = await Promise.all([kvGet(env, 'nfl_state'), getSettings(env), blobGet(env, 'players', {})]);
+  const me = env.USER?.sleeper_user || null; // whose team "my roster" means
   const sc = seasonContext(state);
   const [proj, games, schedule, usage, trending] = await Promise.all([
     sc.week ? blobGet(env, `proj:${sc.season}:${sc.week}`, {}) : {},

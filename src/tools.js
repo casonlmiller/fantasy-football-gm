@@ -1,10 +1,11 @@
 // Tool implementations exposed over MCP (used by the dashboard and by Claude chats).
-import { getSettings, kvGet, kvPut, activeLeagues, blobGet, DEFAULT_SETTINGS } from './store.js';
+import { getSettings, saveSettings, kvGet, kvPut, activeLeagues, blobGet, DEFAULT_SETTINGS, userId } from './store.js';
 import { discover, refresh } from './sync.js';
 import { seasonContext, loadShared, buildContext, leagueDashboard, waiverAnalysis, evaluateTrade, tradeFinder, overview, card, sleeperLeagueUrl } from './analysis.js';
 import { detectAll } from './alerts.js';
 import { buildBriefing, maybeSendBriefing } from './briefing.js';
-import { channels, deliver } from './notify.js';
+import { channels, deliver, sandboxSender, DISCORD_WEBHOOK_RE } from './notify.js';
+import { createUser, listUsers, reissueToken, setDisabled, updateUserFields } from './users.js';
 import { isValidTimeZone, nowIso } from './time.js';
 import { SOURCES } from './sources.js';
 import { r1 } from './scoring.js';
@@ -13,6 +14,21 @@ const S = (properties = {}, required = []) => ({ type: 'object', properties, req
 const str = description => ({ type: 'string', description });
 const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+const ADMIN = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const maskWebhook = u => (u ? `${u.replace(/\/[\w-]+$/, '/')}…${u.slice(-4)}` : null);
+const connectorUrl = (env, token) => `${env.ORIGIN || 'https://<your-worker>.workers.dev'}/mcp/${token}`;
+const INVITE_STEPS = [
+  'In claude.ai open Customize → Connectors → Add custom connector.',
+  'Name it exactly "Fantasy Football GM" and paste the connector URL. Leave OAuth empty.',
+  'Open the Fantasy Football GM dashboard link, choose Allow when asked, and enter your Sleeper username.',
+];
+
+/** What this person's notifications look like (no secrets returned in full). */
+function notificationInfo(env) {
+  const u = env.USER || {};
+  return { email: u.email || null, discord_webhook: maskWebhook(u.discord_webhook), email_needs_domain: !u.is_admin && sandboxSender(env),
+    owner_fallback_email: !!(u.is_admin && !u.email && env.ALERT_EMAIL_TO) };
+}
 
 async function requireLeague(env, leagueId) {
   if (!leagueId) throw new Error('league_id is required');
@@ -24,13 +40,17 @@ async function requireLeague(env, leagueId) {
 export const TOOLS = [
   { name: 'gm_status', description: 'Setup state, connected leagues, NFL season/week, data freshness, refresh history, notification channels and settings.', inputSchema: S(), annotations: READ,
     run: async env => {
-      const [settings, user, state, last, lastOk, leagues] = await Promise.all([getSettings(env), kvGet(env, 'sleeper_user'), kvGet(env, 'nfl_state'), kvGet(env, 'last_refresh'), kvGet(env, 'last_success'), activeLeagues(env)]);
-      const log = await env.DB.prepare('SELECT job, trigger, started_at, finished_at, ok, detail FROM refresh_log ORDER BY id DESC LIMIT 12').all();
-      const counts = await env.DB.prepare("SELECT severity, COUNT(*) AS n FROM alerts WHERE status IN ('new','read') AND simulated = 0 GROUP BY severity").all();
-      const deliveries = await env.DB.prepare('SELECT channel, kind, attempted_at, ok, detail FROM deliveries ORDER BY id DESC LIMIT 8').all();
+      const uid = userId(env);
+      const [settings, state, last, lastOk, leagues] = await Promise.all([getSettings(env), kvGet(env, 'nfl_state'), kvGet(env, 'last_refresh'), kvGet(env, 'last_success'), activeLeagues(env)]);
+      const user = env.USER?.sleeper_user || null;
+      const log = await env.DB.prepare('SELECT job, trigger, started_at, finished_at, ok, detail FROM refresh_log WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC LIMIT 12').bind(uid).all();
+      const counts = await env.DB.prepare("SELECT severity, COUNT(*) AS n FROM alerts WHERE user_id = ? AND status IN ('new','read') AND simulated = 0 GROUP BY severity").bind(uid).all();
+      const deliveries = await env.DB.prepare('SELECT channel, kind, attempted_at, ok, detail FROM deliveries WHERE user_id = ? ORDER BY id DESC LIMIT 8').bind(uid).all();
       const fresh = await env.DB.prepare("SELECT k, updated_at FROM kv WHERE k IN ('players','nfl_state','trending_add') OR k LIKE 'proj:%' OR k LIKE 'games:%' OR k LIKE 'job:%' ORDER BY k").all();
       return {
-        configured: !!settings.username, user, settings, leagues, nfl_state: state,
+        configured: !!(settings.username && user), user, settings, leagues, nfl_state: state,
+        me: { id: uid, name: env.USER?.name || 'Owner', is_admin: !!env.USER?.is_admin }, is_admin: !!env.USER?.is_admin,
+        notifications: notificationInfo(env),
         season: seasonContext(state),
         last_refresh: last, last_success: lastOk,
         refresh_history: (log.results || []).map(r => ({ ...r, detail: r.detail?.slice(0, 600) })),
@@ -44,11 +64,12 @@ export const TOOLS = [
       if (!username || !/^[\w.-]{2,40}$/.test(username.trim())) throw new Error('Enter a valid Sleeper username.');
       const d = await discover(env, username);
       const s = await getSettings(env);
-      await kvPut(env, 'settings', { ...s, username: d.user.username });
-      const r = await refresh(env, { trigger: 'setup', players: 'force', daily: true, detect: true });
-      const ts = nowIso();
-      for (const k of ['job:league_at', 'job:week_at', 'job:daily_at']) await kvPut(env, k, ts);
-      if (r.ok.includes('players')) await kvPut(env, 'job:players_at', ts);
+      await saveSettings(env, { ...s, username: d.user.username });
+      // The player database is shared: only fetch it if nobody has yet (or it is a day old).
+      const meta = await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('players').first();
+      const playersStale = !meta || (Date.now() - Date.parse(meta.updated_at)) > 23 * 3600e3;
+      const r = await refresh(env, { trigger: 'setup', players: playersStale ? 'force' : false, daily: true, detect: true });
+      if (r.ok.includes('players')) await kvPut(env, 'job:players_at', nowIso());
       return { ...d, refresh: r };
     } },
   { name: 'gm_refresh', description: 'Refresh now from Sleeper (rosters, matchups, transactions, projections, kickoffs) for all leagues or one league, then re-run alert detection. Optionally rebuild history.', inputSchema: S({ league_id: str('Optional single league'), full: { type: 'boolean', description: 'Also rebuild stats/history (slower)' } }), annotations: WRITE,
@@ -56,9 +77,8 @@ export const TOOLS = [
       if (league_id) await requireLeague(env, league_id);
       const meta = await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('players').first();
       const playersStale = !meta || (Date.now() - Date.parse(meta.updated_at)) > 23 * 3600e3;
-      const r = await refresh(env, { trigger: 'manual', leagueId: league_id || null, players: playersStale, daily: !!full || playersStale });
-      if (!league_id) { await kvPut(env, 'job:league_at', nowIso()); await kvPut(env, 'job:week_at', nowIso()); }
-      return r;
+      // Refreshes this person's leagues only; other people's leagues follow the shared schedule.
+      return refresh(env, { trigger: 'manual', leagueId: league_id || null, players: playersStale, daily: !!full || playersStale });
     } },
   { name: 'gm_overview', description: 'All-leagues overview: record, rank, matchup projection, issues, playoff odds per league; merged prioritized action queue; cross-league availability of players you roster elsewhere.', inputSchema: S(), annotations: READ,
     run: env => overview(env) },
@@ -113,42 +133,57 @@ export const TOOLS = [
     } },
   { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
     run: async (env, { status = 'all', limit = 60, include_simulated = true } = {}) => {
-      const where = []; const binds = [];
+      const where = ['user_id = ?']; const binds = [userId(env)];
       if (status === 'open') where.push("status IN ('new','read')"); else if (status && status !== 'all') { where.push('status = ?'); binds.push(status); }
       if (!include_simulated) where.push('simulated = 0');
-      const rows = await env.DB.prepare(`SELECT * FROM alerts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ?`).bind(...binds, limit).all();
+      const rows = await env.DB.prepare(`SELECT * FROM alerts WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`).bind(...binds, limit).all();
       return { alerts: (rows.results || []).map(r => ({ ...r, body: JSON.parse(r.body), simulated: !!r.simulated })) };
     } },
   { name: 'gm_alert_update', description: 'Mark an alert read, acknowledged, dismissed or completed. Status is local bookkeeping only; it never means anything happened in Sleeper.', inputSchema: S({ id: str('Alert id'), status: { type: 'string', enum: ['new', 'read', 'acknowledged', 'dismissed', 'completed'] } }, ['id', 'status']), annotations: { ...WRITE, openWorldHint: false, idempotentHint: true },
     run: async (env, { id, status }) => {
-      const r = await env.DB.prepare('UPDATE alerts SET status = ?, updated_at = ? WHERE id = ?').bind(status, nowIso(), id).run();
+      const r = await env.DB.prepare('UPDATE alerts SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?').bind(status, nowIso(), id, userId(env)).run();
       return { id, status, updated: (r.meta?.changes ?? 1) > 0 };
     } },
   { name: 'gm_briefing', description: 'Get today\'s daily briefing (or a past date), optionally regenerating it from current data. Does not email.', inputSchema: S({ date: str('YYYY-MM-DD local date'), regenerate: { type: 'boolean' } }), annotations: READ,
     run: async (env, { date, regenerate } = {}) => {
       if (regenerate || !date) {
-        const latest = date ? null : await env.DB.prepare('SELECT data, emailed_at FROM briefings ORDER BY local_date DESC LIMIT 1').first();
+        const latest = date ? null : await env.DB.prepare('SELECT data, emailed_at FROM briefings WHERE user_id = ? ORDER BY local_date DESC LIMIT 1').bind(userId(env)).first();
         if (!regenerate && latest) return { ...JSON.parse(latest.data), emailed_at: latest.emailed_at, stored: true };
         return { ...(await buildBriefing(env)), stored: false };
       }
-      const row = await env.DB.prepare('SELECT data, emailed_at FROM briefings WHERE local_date = ?').bind(date).first();
+      const row = await env.DB.prepare('SELECT data, emailed_at FROM briefings WHERE user_id = ? AND local_date = ?').bind(userId(env), date).first();
       if (!row) throw new Error(`No briefing stored for ${date}`);
       return { ...JSON.parse(row.data), emailed_at: row.emailed_at, stored: true };
     } },
-  { name: 'gm_settings_update', description: 'Update notification and schedule settings (timezone, briefing time, quiet hours, categories, per-league preferences, intervals, thresholds).', inputSchema: S({
-      timezone: str('IANA zone, e.g. America/New_York'), briefing_time: str('HH:MM local'), quiet_start: str('HH:MM'), quiet_end: str('HH:MM'), email_enabled: { type: 'boolean' },
+  { name: 'gm_settings_update', description: 'Update your own notification and schedule settings (timezone, briefing time, quiet hours, categories, per-league preferences, thresholds, email address, Discord webhook). Refresh intervals apply to everyone and only the owner can change them. Send an empty string to remove the email or webhook.', inputSchema: S({
+      timezone: str('IANA zone, e.g. America/Chicago'), briefing_time: str('HH:MM local'), quiet_start: str('HH:MM'), quiet_end: str('HH:MM'), email_enabled: { type: 'boolean', description: 'Push notifications (email/Discord) on or off; alerts always appear in the dashboard' },
       categories: { type: 'object', additionalProperties: { type: 'boolean' } }, severities: { type: 'object', additionalProperties: { type: 'boolean' } },
       league_prefs: { type: 'object' }, intervals: { type: 'object', additionalProperties: { type: 'integer' } },
-      lineup_alert_threshold: { type: 'number' }, waiver_alert_threshold: { type: 'number' } }), annotations: { ...WRITE, openWorldHint: false, idempotentHint: true },
-    run: async (env, patch = {}) => {
+      lineup_alert_threshold: { type: 'number' }, waiver_alert_threshold: { type: 'number' },
+      email: str('Where your alerts are emailed ("" to remove)'), discord_webhook: str('Your Discord webhook URL ("" to remove)') }), annotations: { ...WRITE, openWorldHint: false, idempotentHint: true },
+    run: async (env, input = {}) => {
+      const { email, discord_webhook, ...patch } = input;
       const s = await getSettings(env);
       if (patch.timezone && !isValidTimeZone(patch.timezone)) throw new Error(`Unknown time zone ${patch.timezone}`);
       for (const k of ['briefing_time', 'quiet_start', 'quiet_end']) if (patch[k] && !/^\d{1,2}:\d{2}$/.test(patch[k])) throw new Error(`${k} must be HH:MM`);
+      if (!env.USER?.is_admin) delete patch.intervals; // shared refresh cadence is the owner's call
       if (patch.intervals) for (const [k, v] of Object.entries(patch.intervals)) if (!(k in DEFAULT_SETTINGS.intervals) || v < 15 || v > 1440) throw new Error(`intervals.${k} must be 15–1440 minutes`);
+      const fields = {};
+      if (email !== undefined) {
+        const e = String(email).trim();
+        if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('That email address does not look right.');
+        fields.email = e || null;
+      }
+      if (discord_webhook !== undefined) {
+        const w = String(discord_webhook).trim();
+        if (w && !DISCORD_WEBHOOK_RE.test(w)) throw new Error('Paste a Discord webhook URL (it starts with https://discord.com/api/webhooks/).');
+        fields.discord_webhook = w || null;
+      }
+      if (Object.keys(fields).length && env.USER) { await updateUserFields(env, env.USER.id, fields); Object.assign(env.USER, fields); }
       const next = { ...s, ...patch, categories: { ...s.categories, ...(patch.categories || {}) }, severities: { ...s.severities, ...(patch.severities || {}) },
         intervals: { ...s.intervals, ...(patch.intervals || {}) }, league_prefs: { ...s.league_prefs, ...(patch.league_prefs || {}) }, username: s.username };
-      await kvPut(env, 'settings', next);
-      return next;
+      await saveSettings(env, next);
+      return { ...next, notifications: notificationInfo(env) };
     } },
   { name: 'gm_test_notification', description: 'Send a test notification through every configured channel and report delivery results.', inputSchema: S(), annotations: { ...WRITE, idempotentHint: false },
     run: async env => {
@@ -171,6 +206,19 @@ export const TOOLS = [
     } },
   { name: 'gm_send_briefing', description: 'Build today\'s briefing and email it now (even if already sent).', inputSchema: S(), annotations: { ...WRITE, idempotentHint: false },
     run: env => maybeSendBriefing(env, { force: true }) },
+
+  // ---- Owner only: people who share this deployment ----
+  { name: 'gm_admin_invite', admin: true, description: 'Owner only. Invite a person: creates their account and returns their personal connector URL (shown once).', inputSchema: S({ name: str('Their name, e.g. "Jordan"') }, ['name']), annotations: ADMIN,
+    run: async (env, { name }) => {
+      const { user, token } = await createUser(env, name);
+      return { id: user.id, name: user.name, connector_url: connectorUrl(env, token), steps: INVITE_STEPS, note: 'This link is shown once. Anyone with it can use this person\'s account, so send it privately.' };
+    } },
+  { name: 'gm_admin_users', admin: true, description: 'Owner only. Everyone with access: name, Sleeper username, league count, last seen, revoked or not.', inputSchema: S(), annotations: { ...READ },
+    run: async env => ({ users: await listUsers(env) }) },
+  { name: 'gm_admin_revoke', admin: true, description: 'Owner only. Revoke (or restore) a person\'s access. Their link stops working immediately.', inputSchema: S({ id: str('Person id from gm_admin_users'), restore: { type: 'boolean' } }, ['id']), annotations: ADMIN,
+    run: async (env, { id, restore }) => { await setDisabled(env, id, !restore); return { id, disabled: !restore }; } },
+  { name: 'gm_admin_reissue', admin: true, description: 'Owner only. Replace a person\'s link with a new one (the old link stops working). Returns the new connector URL once.', inputSchema: S({ id: str('Person id from gm_admin_users') }, ['id']), annotations: ADMIN,
+    run: async (env, { id }) => ({ id, connector_url: connectorUrl(env, await reissueToken(env, id)), steps: INVITE_STEPS }) },
 ];
 
 export const TOOL_MAP = Object.fromEntries(TOOLS.map(t => [t.name, t]));

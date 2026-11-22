@@ -1,22 +1,38 @@
 // Change detection -> deduplicated alerts -> routed notifications.
 import { loadShared, buildContext, leagueActions, sleeperLeagueUrl, OUT_STATUSES } from './analysis.js';
-import { activeLeagues, kvGet, kvPut, digestOf } from './store.js';
+import { activeLeagues, kvGet, kvPut, blobGet, digestOf, userId } from './store.js';
 import { route, deliver, alertEmail } from './notify.js';
 import { SOURCES } from './sources.js';
 import { nowIso } from './time.js';
 
 const STATUS_RANK = { null: 0, Questionable: 1, Doubtful: 2, Out: 3, IR: 3, PUP: 3, Sus: 3, NFI: 3, DNR: 3, COV: 3 };
 
-/** Insert unless the latest alert for the same subject has the same state. */
+/** Insert unless this person's latest alert for the same subject has the same state. */
 export async function upsertAlert(env, a) {
-  const latest = await env.DB.prepare('SELECT fingerprint FROM alerts WHERE dedupe_key = ? ORDER BY created_at DESC LIMIT 1').bind(a.dedupe_key).first();
+  const uid = userId(env);
+  const latest = await env.DB.prepare('SELECT fingerprint FROM alerts WHERE user_id = ? AND dedupe_key = ? ORDER BY created_at DESC LIMIT 1').bind(uid, a.dedupe_key).first();
   if (latest && latest.fingerprint === a.fingerprint) return null;
   const ts = nowIso();
-  const id = await digestOf(`${a.dedupe_key}|${a.fingerprint}|${ts}`);
-  await env.DB.prepare(`INSERT INTO alerts (id, dedupe_key, fingerprint, severity, category, league_id, league_name, title, body, status, simulated, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`)
-    .bind(id, a.dedupe_key, a.fingerprint, a.severity, a.category, a.league_id || null, a.league_name || null, a.title, JSON.stringify(a.body), a.simulated ? 1 : 0, ts, ts).run();
+  const id = await digestOf(`${uid}|${a.dedupe_key}|${a.fingerprint}|${ts}`);
+  await env.DB.prepare(`INSERT INTO alerts (id, user_id, dedupe_key, fingerprint, severity, category, league_id, league_name, title, body, status, simulated, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`)
+    .bind(id, uid, a.dedupe_key, a.fingerprint, a.severity, a.category, a.league_id || null, a.league_name || null, a.title, JSON.stringify(a.body), a.simulated ? 1 : 0, ts, ts).run();
   return { ...a, id, created_at: ts };
+}
+
+/**
+ * Injury status changes across the whole player database since the last check.
+ * Computed once per refresh for everyone (not per person), so each person's
+ * "backup is available" alerts see the same transitions.
+ */
+export async function injuryTransitions(env) {
+  const players = await blobGet(env, 'players', {});
+  const prevInj = await kvGet(env, 'injury_map', null);
+  const curInj = {};
+  for (const [pid, p] of Object.entries(players || {})) if (p.inj) curInj[pid] = p.inj;
+  const newlyOut = prevInj ? Object.keys(curInj).filter(pid => OUT_STATUSES.has(curInj[pid]) && !OUT_STATUSES.has(prevInj[pid])) : [];
+  await kvPut(env, 'injury_map', curInj);
+  return { newlyOut, curInj };
 }
 
 function candidateFromAction(ctx, a, sourceAt) {
@@ -49,8 +65,9 @@ function candidateFromAction(ctx, a, sourceAt) {
  *  leaguePrev: previous snapshots per league (from the refresh that just ran)
  *  override:   { [player_id]: { inj } } — used by the simulation tool
  *  onlyLeague, simulated: restrict / mark (simulation)
+ *  inj:        { newlyOut, curInj } from injuryTransitions() (shared across people)
  */
-export async function detectAll(env, { leaguePrev = {}, override = null, onlyLeague = null, simulated = false } = {}) {
+export async function detectAll(env, { leaguePrev = {}, override = null, onlyLeague = null, simulated = false, inj = null } = {}) {
   const shared = await loadShared(env);
   if (override) {
     // Copy, never mutate: these objects are memoised per isolate.
@@ -67,11 +84,9 @@ export async function detectAll(env, { leaguePrev = {}, override = null, onlyLea
   const created = []; let suppressed = 0;
   const add = async c => { if (!c) return; if (simulated) { c.simulated = true; c.dedupe_key = `sim:${c.dedupe_key}`; c.title = `[TEST] ${c.title}`; } const r = await upsertAlert(env, c); if (r) created.push(r); else suppressed++; };
 
-  // Global injury transitions (for "injury creates an opportunity" alerts).
-  const prevInj = simulated ? null : await kvGet(env, 'injury_map', null);
-  const curInj = {};
-  for (const [pid, p] of Object.entries(shared.players)) if (p.inj) curInj[pid] = p.inj;
-  const newlyOut = prevInj ? Object.keys(curInj).filter(pid => OUT_STATUSES.has(curInj[pid]) && !OUT_STATUSES.has(prevInj[pid])) : [];
+  // Injury transitions (for "injury creates an opportunity" alerts) come from the shared step.
+  const newlyOut = simulated ? [] : (inj?.newlyOut || []);
+  const curInj = inj?.curInj || {};
 
   for (const l of leagues) {
     const ctx = await buildContext(env, l.league_id, shared);
@@ -127,12 +142,10 @@ export async function detectAll(env, { leaguePrev = {}, override = null, onlyLea
           source: { name: SOURCES.sleeper.name, at: sourceAt }, link: sleeperLeagueUrl(ctx.leagueId) } });
     }
   }
-  if (!simulated) await kvPut(env, 'injury_map', curInj);
-
   // Escalation wording: a worsened status is a new fingerprint, so it alerts again.
   for (const a of created) {
     if (a.dedupe_key.includes('starter:')) {
-      const prev = await env.DB.prepare('SELECT fingerprint FROM alerts WHERE dedupe_key = ? AND id != ? ORDER BY created_at DESC LIMIT 1').bind(a.dedupe_key, a.id).first();
+      const prev = await env.DB.prepare('SELECT fingerprint FROM alerts WHERE user_id = ? AND dedupe_key = ? AND id != ? ORDER BY created_at DESC LIMIT 1').bind(userId(env), a.dedupe_key, a.id).first();
       if (prev && (STATUS_RANK[a.fingerprint] ?? 3) < (STATUS_RANK[prev.fingerprint] ?? 3)) {
         a.severity = 'info';
         await env.DB.prepare('UPDATE alerts SET severity = ? WHERE id = ?').bind('info', a.id).run();

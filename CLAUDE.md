@@ -8,6 +8,14 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Never claim a feature works until it has been tested. Don't make up win probabilities, confidence percentages or paid data.
 - Keep verified facts, external projections, AI estimates and opinions separate. Show sources and timestamps.
 
+## Multi-user (added 2026-11-22, before first deploy)
+- The owner signs in with the `ACCESS_TOKEN` secret (user id `owner`, admin). Invited people get personal tokens (only SHA-256 hashes stored in `users`). `src/users.js` resolves the token from the URL and attaches the person as `env.USER`; most functions still take `(env, …)`.
+- Shared: player DB, projections, stats, schedule, kickoffs, trending, league snapshots, `pts:<league>`, `injury_map`. Per person: settings (`users.settings`), Sleeper identity, `user_leagues`, alerts, briefings, deliveries, refresh log, `u:<id>:` kv keys.
+- Cron (`tick`, no user attached) syncs the union of everyone's leagues once (capped at 40 per run, rotating), computes injury transitions once, then runs detection and the briefing per person. Refresh cadence follows the owner's interval settings.
+- Owner-only MCP tools (`admin: true` in `src/tools.js`, hidden from others): `gm_admin_invite`, `gm_admin_users`, `gm_admin_revoke`, `gm_admin_reissue`. `/run/<token>` is owner-only.
+- Notifications per person: in-app always; email to `users.email` (non-owners only when `EMAIL_FROM` is a verified domain, not the `onboarding@resend.dev` sandbox); Discord via `users.discord_webhook`.
+- The artifact declares all 22 tools; re-declare `capabilities` explicitly when adding tools.
+
 ## Architecture
 - **Backend:** a Cloudflare Worker (`src/`). D1 for storage. A cron runs every 15 minutes (`tick` decides what is due). Email goes through Resend.
 - **Exposed as an MCP server** (Streamable HTTP, JSON responses) at `POST /mcp/<ACCESS_TOKEN>`. It is added to claude.ai as a custom connector named exactly **`Fantasy Football GM`**. Also: `GET /health/<token>` and `POST /run/<token>?job=tick|refresh|briefing|test-email|simulate`.
@@ -36,7 +44,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 70 end-to-end checks, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-tests.js`: 102 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands

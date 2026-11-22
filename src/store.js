@@ -75,17 +75,29 @@ export async function snapshotsForLeague(env, leagueId) {
 }
 
 export async function logStart(env, job, trigger) {
-  const r = await env.DB.prepare('INSERT INTO refresh_log (job, trigger, started_at) VALUES (?, ?, ?) RETURNING id').bind(job, trigger, nowIso()).first();
+  const r = await env.DB.prepare('INSERT INTO refresh_log (user_id, job, trigger, started_at) VALUES (?, ?, ?, ?) RETURNING id').bind(env.USER?.id ?? null, job, trigger, nowIso()).first();
   return r?.id;
 }
+
+/** Per-person kv key (briefing bookkeeping etc.). */
+export const ukey = (env, k) => `u:${env.USER?.id ?? 'owner'}:${k}`;
+export const userId = env => env.USER?.id ?? 'owner';
 export async function logEnd(env, id, ok, detail) {
   if (!id) return;
   await env.DB.prepare('UPDATE refresh_log SET finished_at = ?, ok = ?, detail = ? WHERE id = ?')
     .bind(nowIso(), ok ? 1 : 0, typeof detail === 'string' ? detail : JSON.stringify(detail).slice(0, 4000), id).run();
 }
 
+/** The current person's leagues (or every followed league when no person is attached). */
 export async function activeLeagues(env) {
-  const r = await env.DB.prepare('SELECT league_id, season, name FROM leagues WHERE active = 1 ORDER BY name').all();
+  if (!env.USER) return allActiveLeagues(env);
+  const r = await env.DB.prepare('SELECT l.league_id, l.season, l.name FROM leagues l JOIN user_leagues ul ON ul.league_id = l.league_id WHERE ul.user_id = ? AND ul.active = 1 ORDER BY l.name').bind(env.USER.id).all();
+  return r.results || [];
+}
+
+/** Every league followed by at least one enabled person: what the shared refresh syncs. */
+export async function allActiveLeagues(env) {
+  const r = await env.DB.prepare('SELECT DISTINCT l.league_id, l.season, l.name FROM leagues l JOIN user_leagues ul ON ul.league_id = l.league_id JOIN users u ON u.id = ul.user_id WHERE ul.active = 1 AND u.disabled = 0 ORDER BY l.name').all();
   return r.results || [];
 }
 
@@ -104,11 +116,22 @@ export const DEFAULT_SETTINGS = {
   waiver_alert_threshold: 4.0,     // value score that warrants a waiver alert
 };
 
-export async function getSettings(env) {
-  const s = await kvGet(env, 'settings', {});
+export function mergeSettings(s = {}) {
   return { ...DEFAULT_SETTINGS, ...s,
     categories: { ...DEFAULT_SETTINGS.categories, ...(s.categories || {}) },
     severities: { ...DEFAULT_SETTINGS.severities, ...(s.severities || {}) },
     intervals: { ...DEFAULT_SETTINGS.intervals, ...(s.intervals || {}) },
     league_prefs: { ...(s.league_prefs || {}) } };
+}
+
+/** Settings of the person on `env.USER` (each person has their own). */
+export async function getSettings(env) {
+  return mergeSettings(env.USER?.settings || {});
+}
+
+export async function saveSettings(env, next) {
+  if (!env.USER) throw new Error('No user attached to this request.');
+  await env.DB.prepare('UPDATE users SET settings = ? WHERE id = ?').bind(JSON.stringify(next), env.USER.id).run();
+  env.USER.settings = next;
+  return next;
 }

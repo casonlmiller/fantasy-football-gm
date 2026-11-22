@@ -244,8 +244,10 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   await env.DB.prepare('DELETE FROM briefings').run();
   const late = new Date(); // any time after 00:00 with briefing_time 00:00
   await call('gm_settings_update', { briefing_time: '00:00' });
-  const r1 = await (await import('../src/briefing.js')).maybeSendBriefing(env, { now: late.getTime() });
-  const r2 = await (await import('../src/briefing.js')).maybeSendBriefing(env, { now: late.getTime() + 60000 });
+  const { withUser, getUser } = await import('../src/users.js');
+  const ownerEnv = withUser(env, await getUser(env, 'owner'));
+  const r1 = await (await import('../src/briefing.js')).maybeSendBriefing(ownerEnv, { now: late.getTime() });
+  const r2 = await (await import('../src/briefing.js')).maybeSendBriefing(ownerEnv, { now: late.getTime() + 60000 });
   check('briefing emailed once per local date', r1.emailed === true && r2.skipped === 'already sent' && net.emails.length === before2 + 1, net.emails.at(-1)?.subject);
 }
 
@@ -263,6 +265,81 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   await call('gm_alert_update', { id: a.id, status: 'completed' });
   const again = (await call('gm_alerts', { status: 'completed' })).alerts;
   check('alert status update is local only', again.some(x => x.id === a.id));
+}
+
+// ---- Multi-user: invites, isolation, shared refresh ----
+{
+  const mcpAs = async (token, method, params) => (await worker.fetch(new Request(`https://w.example/mcp/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), env));
+  const callAs = async (token, name, args = {}) => {
+    const res = await mcpAs(token, 'tools/call', { name, arguments: args });
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    const r = await res.json();
+    if (r.error) throw new Error(r.error.message);
+    if (r.result?.isError) throw new Error(r.result.content[0].text);
+    return r.result.structuredContent;
+  };
+  const rejects = async fn => { try { await fn(); return false; } catch { return true; } };
+  const ownerTools = (await mcp('tools/list', {})).result.tools.map(t => t.name);
+  check('owner sees admin tools', ownerTools.includes('gm_admin_invite') && ownerTools.includes('gm_admin_users'));
+
+  const inv = await call('gm_admin_invite', { name: 'Jordan' });
+  const tok = inv.connector_url.split('/mcp/')[1];
+  check('invite returns a personal connector URL', inv.connector_url.startsWith('https://w.example/mcp/') && tok.length >= 40 && tok !== env.ACCESS_TOKEN && inv.steps.length === 3);
+  const stored = await env.DB.prepare('SELECT token_hash FROM users WHERE id = ?').bind(inv.id).first();
+  check('only a hash of the token is stored', stored?.token_hash && !stored.token_hash.includes(tok));
+
+  const friendTools = (await (await mcpAs(tok, 'tools/list', {})).json()).result.tools.map(t => t.name);
+  check('invited person does not see admin tools', !friendTools.some(n => n.startsWith('gm_admin_')) && friendTools.includes('gm_league'));
+  check('invited person cannot call admin tools', await rejects(() => callAs(tok, 'gm_admin_users')));
+  const runRes = await worker.fetch(new Request(`https://w.example/run/${tok}?job=tick`, { method: 'POST' }), env);
+  check('invited person cannot trigger server jobs', runRes.status === 404);
+  check('invited person starts unconfigured', (await callAs(tok, 'gm_status')).configured === false);
+
+  const fs = await callAs(tok, 'gm_setup', { username: 'friendgm' });
+  check('second person discovers only their own leagues', fs.leagues.length === 1 && fs.leagues[0].league_id === 'L1', fs.leagues.map(l => l.name).join(', '));
+  const fl1 = await callAs(tok, 'gm_league', { league_id: 'L1' });
+  const ol1 = await call('gm_league', { league_id: 'L1' });
+  check('shared league: each person sees their own team', fl1.me.roster_id === 1 && ol1.me.roster_id === 3, `friend ${fl1.me.roster_id}, owner ${ol1.me.roster_id}`);
+  check('a person cannot open a league they do not follow', await rejects(() => callAs(tok, 'gm_league', { league_id: 'L2' })));
+  check('owner still follows both leagues', (await call('gm_status')).leagues.length === 2);
+
+  await callAs(tok, 'gm_settings_update', { timezone: 'America/Los_Angeles' });
+  check('settings are per person', (await callAs(tok, 'gm_status')).settings.timezone === 'America/Los_Angeles' && (await call('gm_status')).settings.timezone === 'America/Chicago');
+  check('detection ran for both people after the second setup', fs.refresh.alerts?.people_checked === 2);
+  await callAs(tok, 'gm_simulate_event', { league_id: 'L1' }); // the friend's fixture lineup is clean, so create one alert for them
+  const fa = (await callAs(tok, 'gm_alerts')).alerts, oa = (await call('gm_alerts')).alerts;
+  check('alerts are per person', fa.length > 0 && fa.every(a => a.user_id === inv.id) && oa.every(a => a.user_id === 'owner'), `${fa.length} friend / ${oa.length} owner`);
+  const fb = await callAs(tok, 'gm_briefing', { regenerate: true });
+  check('briefing is per person', fb.outlook.length === 1 && fb.outlook[0].league_id === 'L1');
+
+  // Notifications: Discord works for anyone; email for invited people needs a verified domain.
+  check('bad Discord webhook rejected', await rejects(() => callAs(tok, 'gm_settings_update', { discord_webhook: 'https://example.com/hook' })));
+  const fsu = await callAs(tok, 'gm_settings_update', { discord_webhook: 'https://discord.com/api/webhooks/123/abcDEF', email: 'jordan@example.com' });
+  check('webhook is masked when returned', fsu.notifications.discord_webhook && !fsu.notifications.discord_webhook.includes('abcDEF'));
+  const emailsBefore = net.emails.length, discordBefore = net.discord.length;
+  const ft = await callAs(tok, 'gm_test_notification');
+  check('per-person Discord delivery', ft.delivered && net.discord.length === discordBefore + 1 && net.discord.at(-1).url.endsWith('/123/abcDEF'));
+  check('email for invited people waits for a verified sending domain', net.emails.length === emailsBefore && fsu.notifications.email_needs_domain === true && !ft.results.some(r => r.channel === 'email'));
+  const fdel = await env.DB.prepare("SELECT user_id FROM deliveries WHERE kind = 'test' ORDER BY id DESC LIMIT 1").first();
+  check('deliveries are recorded per person', fdel?.user_id === inv.id);
+
+  // One cron tick syncs a shared league once and checks every person.
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'job:%'").run();
+  const c0 = net.calls.length;
+  await worker.scheduled({ scheduledTime: Date.now(), cron: '*/15 * * * *' }, env);
+  const l1Rosters = net.calls.slice(c0).filter(c => c.url.endsWith('/v1/league/L1/rosters')).length;
+  const tickLog = await env.DB.prepare("SELECT detail FROM refresh_log WHERE job = 'tick' ORDER BY id DESC LIMIT 1").first();
+  check('cron syncs a shared league once for everyone', l1Rosters === 1, `${l1Rosters} fetches`);
+  check('cron runs detection for every person', JSON.parse(tickLog.detail).refresh?.alerts?.people === 2 && JSON.parse(tickLog.detail).briefings.length === 2);
+
+  const ul = (await call('gm_admin_users')).users;
+  check('owner can list people', ul.length === 2 && ul.find(u => u.id === inv.id)?.sleeper_username === 'friendgm');
+  await call('gm_admin_revoke', { id: inv.id });
+  check('revoked link stops working', (await mcpAs(tok, 'tools/list', {})).status === 404);
+  const re = await call('gm_admin_reissue', { id: inv.id });
+  const tok2 = re.connector_url.split('/mcp/')[1];
+  check('new link works and the old one stays dead', (await mcpAs(tok2, 'tools/list', {})).status === 200 && (await mcpAs(tok, 'tools/list', {})).status === 404);
+  check('owner cannot be revoked', await rejects(() => call('gm_admin_revoke', { id: 'owner' })));
 }
 
 // ---- Acceptance 12: no Sleeper writes ----

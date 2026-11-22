@@ -85,6 +85,7 @@ const PPR = { pass_yd: 0.04, pass_td: 4, pass_int: -1, rush_yd: 0.1, rush_td: 6,
   pts_allow_0: 10, pts_allow_1_6: 7, pts_allow_7_13: 4, pts_allow_14_20: 1, pts_allow_21_27: 0, pts_allow_28_34: -1, pts_allow_35p: -4 };
 const HALF_SF = { ...PPR, rec: 0.5, pass_td: 6, bonus_rec_te: 0.5 };
 export const ME = { user_id: 'U1', username: 'testgm', display_name: 'TestGM', avatar: null };
+export const FRIEND = { user_id: 'U100', username: 'friendgm', display_name: 'Manager1', avatar: null };
 
 function makeLeague(id, name, scoring, positions, type, waiverType, myRosterId, myPicks) {
   const users = Array.from({ length: 12 }, (_, i) => (i + 1 === myRosterId ? { ...ME, metadata: { team_name: 'GM Test Squad' } } : { user_id: `U${100 + i}`, display_name: `Manager${i + 1}`, metadata: { team_name: `Team ${i + 1}` } }));
@@ -171,7 +172,7 @@ export const transactions = {
 // ---------- fetch mock ----------
 // kickoffHours: how far ahead the unlocked games kick off. projStub: player ids whose projection row
 // is an empty stub, the way real Sleeper publishes some Questionable players (seen live, week 11 2026).
-export const net = { calls: [], fail: new Set(), emails: [], mutate: null, kickoffHours: 72, projStub: new Set() };
+export const net = { calls: [], fail: new Set(), emails: [], discord: [], mutate: null, kickoffHours: 72, projStub: new Set() };
 export function installFetch() {
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
@@ -183,9 +184,13 @@ export function installFetch() {
     const u = new URL(url);
     const p = u.pathname;
     if (u.host === 'api.sleeper.app' && p === '/v1/state/nfl') return ok({ week: WEEK, leg: WEEK, season: SEASON, season_type: 'regular', display_week: WEEK, league_season: SEASON, previous_season: '2025' });
+    if (u.host === 'discord.com' && p.startsWith('/api/webhooks/')) { net.discord.push({ url, body: JSON.parse(init.body) }); return new Response(null, { status: 204 }); }
     if (p === '/v1/user/testgm' || p === '/v1/user/U1') return ok(ME);
+    // A second person: owns roster 1 in L1 (shared league) and follows only L1.
+    if (p === '/v1/user/friendgm' || p === '/v1/user/U100') return ok(FRIEND);
     if (p.startsWith('/v1/user/') && p.split('/').length === 4) return new Response('null', { status: 200 });
     if (p === `/v1/user/U1/leagues/nfl/${SEASON}`) return ok([L1.league, L2.league]);
+    if (p === `/v1/user/U100/leagues/nfl/${SEASON}`) return ok([L1.league]);
     const lm = p.match(/^\/v1\/league\/(L1|L2)(\/.*)?$/);
     if (lm) {
       const L = lm[1] === 'L1' ? L1 : L2; const rest = lm[2] || '';

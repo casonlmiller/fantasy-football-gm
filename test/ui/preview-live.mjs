@@ -1,13 +1,16 @@
 // Local UI preview against the LIVE local Worker (wrangler dev on :8787).
 // Serves artifact-dashboard.html with a stubbed window.claude whose "mcp" calls are proxied
 // to http://127.0.0.1:8787/mcp/<ACCESS_TOKEN from .dev.vars>. The AI assistant ("sample") is stubbed.
-// Usage: node test/ui/preview-live.mjs [port]   (default 8790)
+// Usage: node test/ui/preview-live.mjs [port] [--token <personal token>]   (default 8790, owner token)
+// With --token the page acts as that invited person instead of the owner.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
-const port = +(process.argv[2] || 8790);
-const token = readFileSync(new URL('.dev.vars', root), 'utf8').match(/ACCESS_TOKEN=(\w+)/)[1];
+const args = process.argv.slice(2);
+const ti = args.indexOf('--token');
+const port = +(args.find((a, i) => /^\d+$/.test(a) && args[i - 1] !== '--token') || 8790);
+const token = ti >= 0 ? args[ti + 1] : readFileSync(new URL('.dev.vars', root), 'utf8').match(/ACCESS_TOKEN=(\w+)/)[1];
 const upstream = `http://127.0.0.1:8787/mcp/${token}`;
 
 const stub = `<script>

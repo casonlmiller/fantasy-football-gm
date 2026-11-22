@@ -39,6 +39,16 @@ The artifact page cannot call outside websites, so it reaches the Worker only th
 8. Open the dashboard artifact, choose **Allow** when Claude asks about the connector, and enter your Sleeper username. The first load takes up to a minute.
 9. Optional: set `DASHBOARD_URL` in `wrangler.toml` to the artifact's URL and redeploy, so emails link back to the dashboard.
 
+### Sharing with league-mates
+
+One deployment serves several people, each with their own Sleeper account.
+
+1. In the dashboard, open **Settings → People**, enter a name and press **Create invite link**. Copy the connector URL (shown once) and send it privately.
+2. Share the dashboard artifact with them from its **Share** menu.
+3. They add a custom connector named exactly `Fantasy Football GM` with their URL, open the dashboard and enter their Sleeper username.
+
+Each person sees only their own leagues, alerts, briefings and settings. Shared leagues are fetched once for everyone. Revoke or replace a link from the same panel. Alerts always show in the dashboard; each person can add their own Discord webhook, and email works for everyone once you verify a sending domain in Resend and set `EMAIL_FROM` to it (the default sandbox sender only reaches your own address).
+
 You can also use the connector in any Claude chat, for example: "Using Fantasy Football GM, who should I start at flex in my PPR league?"
 
 ## Verify the live deployment (acceptance tests 1, 6–9, 11)
@@ -56,7 +66,7 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 
 ## Local tests
 
-`npm test` runs 70 end-to-end checks against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders every dashboard view in headless Chrome against that backend.
+`npm test` runs 102 end-to-end checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders every dashboard view in headless Chrome against that backend.
 
 ## Monitoring schedule (defaults; change them in Settings)
 

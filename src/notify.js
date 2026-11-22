@@ -2,16 +2,25 @@
 // so Discord/Telegram/push can be added without touching alert logic.
 import { nowIso, localParts, inWindow, formatLocal } from './time.js';
 
+// The person on env.USER (direct callers without one are treated as the owner).
+const person = env => env.USER || { id: 'owner', is_admin: true };
+/** Resend's shared sandbox sender only delivers to the Resend account's own address. */
+export const sandboxSender = env => !env.EMAIL_FROM || /onboarding@resend\.dev/i.test(env.EMAIL_FROM);
+export const DISCORD_WEBHOOK_RE = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
+
 function emailChannel(env) {
+  const u = person(env);
+  const to = u.email || (u.is_admin ? env.ALERT_EMAIL_TO : null);
+  const domainOk = u.is_admin || !sandboxSender(env);
   return {
     name: 'email',
-    enabled: !!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO),
-    missing: [!env.RESEND_API_KEY && 'RESEND_API_KEY', !env.ALERT_EMAIL_TO && 'ALERT_EMAIL_TO'].filter(Boolean),
+    enabled: !!(env.RESEND_API_KEY && to && domainOk),
+    missing: [!env.RESEND_API_KEY && 'RESEND_API_KEY (server)', !to && 'email address', !domainOk && 'a verified sending domain (server)'].filter(Boolean),
     async send(msg) {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json', 'idempotency-key': msg.idempotencyKey || crypto.randomUUID() },
-        body: JSON.stringify({ from: env.EMAIL_FROM || 'Fantasy GM <onboarding@resend.dev>', to: [env.ALERT_EMAIL_TO], subject: msg.subject, html: msg.html, text: msg.text }),
+        body: JSON.stringify({ from: env.EMAIL_FROM || 'Fantasy GM <onboarding@resend.dev>', to: [to], subject: msg.subject, html: msg.html, text: msg.text }),
       });
       const body = await res.text();
       if (!res.ok) throw new Error(`Resend ${res.status}: ${body.slice(0, 300)}`);
@@ -20,12 +29,14 @@ function emailChannel(env) {
   };
 }
 
-// Optional second channel: a Discord webhook URL stored as a secret.
+// Discord: each person's own webhook (the owner can also use the DISCORD_WEBHOOK_URL secret).
 function discordChannel(env) {
+  const u = person(env);
+  const url = u.discord_webhook || (u.is_admin ? env.DISCORD_WEBHOOK_URL : null);
   return {
-    name: 'discord', enabled: !!env.DISCORD_WEBHOOK_URL, missing: env.DISCORD_WEBHOOK_URL ? [] : ['DISCORD_WEBHOOK_URL'],
+    name: 'discord', enabled: !!url, missing: url ? [] : ['Discord webhook URL'],
     async send(msg) {
-      const res = await fetch(env.DISCORD_WEBHOOK_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: msg.text.slice(0, 1900) }) });
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: msg.text.slice(0, 1900) }) });
       if (!res.ok) throw new Error(`Discord ${res.status}`);
       return 'sent';
     },
@@ -39,10 +50,10 @@ export async function deliver(env, kind, ref, msg) {
   for (const ch of channels(env).filter(c => c.enabled)) {
     let ok = false, detail;
     try { detail = await ch.send(msg); ok = true; } catch (e) { detail = String(e.message || e).slice(0, 500); }
-    await env.DB.prepare('INSERT INTO deliveries (channel, kind, ref, attempted_at, ok, detail) VALUES (?, ?, ?, ?, ?, ?)').bind(ch.name, kind, ref || null, nowIso(), ok ? 1 : 0, detail || null).run();
+    await env.DB.prepare('INSERT INTO deliveries (user_id, channel, kind, ref, attempted_at, ok, detail) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(person(env).id, ch.name, kind, ref || null, nowIso(), ok ? 1 : 0, detail || null).run();
     results.push({ channel: ch.name, ok, detail });
   }
-  if (!results.length) return { delivered: false, results, reason: `No notification channel configured (missing: ${channels(env)[0].missing.join(', ')}).` };
+  if (!results.length) return { delivered: false, results, reason: 'No notification channel set up (in-app only). Add an email address or a Discord webhook in Settings.' };
   return { delivered: results.some(r => r.ok), results };
 }
 

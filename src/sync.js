@@ -1,12 +1,17 @@
 // Data collection: Sleeper + supporting feeds -> D1. Every step is isolated so a
 // failing source is logged and skipped, and last-good data is never erased.
 import { sleeper, weeklyProjections, weeklyStats, nflSchedule, espnWeek, normTeam, pool } from './sources.js';
-import { kvGet, kvPut, kvMeta, blobGet, blobPut, snapshotPut, snapshotGet, activeLeagues, logStart, logEnd, getSettings } from './store.js';
+import { kvGet, kvPut, kvMeta, blobGet, blobPut, snapshotPut, snapshotGet, activeLeagues, allActiveLeagues, logStart, logEnd, getSettings } from './store.js';
 import { seasonContext } from './analysis.js';
 import { fantasyPoints } from './scoring.js';
 import { nowIso, minutesSince } from './time.js';
-import { detectAll } from './alerts.js';
+import { detectAll, injuryTransitions } from './alerts.js';
 import { maybeSendBriefing } from './briefing.js';
+import { withUser, ensureOwner, configuredUsers, usersFollowing, updateUserFields } from './users.js';
+
+// Guard against one cron run fetching too much: beyond this many leagues the
+// shared refresh rotates through them across ticks.
+export const MAX_LEAGUES_PER_TICK = 40;
 
 const FANTASY_POS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
 const IDP_POS = new Set(['DL', 'LB', 'DB', 'DE', 'DT', 'CB', 'S']);
@@ -23,13 +28,19 @@ export async function discover(env, username) {
   const sc = seasonContext(state);
   const user = await sleeper.user(username.trim());
   if (!user || !user.user_id) throw new Error(`Sleeper user "${username}" was not found. Check the spelling of your Sleeper username.`);
-  await kvPut(env, 'sleeper_user', { user_id: user.user_id, username: user.username, display_name: user.display_name, avatar: user.avatar });
+  if (!env.USER) throw new Error('No user attached to this request.');
+  const sleeperUser = { user_id: user.user_id, username: user.username, display_name: user.display_name, avatar: user.avatar };
+  await updateUserFields(env, env.USER.id, { sleeper_user: sleeperUser });
+  env.USER.sleeper_user = sleeperUser;
   const leagues = (await sleeper.leagues(user.user_id, sc.season)) || [];
   const ts = nowIso();
-  const stmts = [env.DB.prepare('UPDATE leagues SET active = 0')];
+  // Replace only this person's league list; other people's follows are untouched.
+  const stmts = [env.DB.prepare('UPDATE user_leagues SET active = 0 WHERE user_id = ?').bind(env.USER.id)];
   for (const l of leagues) {
     stmts.push(env.DB.prepare('INSERT INTO leagues (league_id, season, name, active, updated_at) VALUES (?, ?, ?, 1, ?) ON CONFLICT(league_id) DO UPDATE SET season = excluded.season, name = excluded.name, active = 1, updated_at = excluded.updated_at')
       .bind(l.league_id, String(l.season), l.name, ts));
+    stmts.push(env.DB.prepare('INSERT INTO user_leagues (user_id, league_id, active) VALUES (?, ?, 1) ON CONFLICT(user_id, league_id) DO UPDATE SET active = 1')
+      .bind(env.USER.id, l.league_id));
   }
   await env.DB.batch(stmts);
   return { user: { user_id: user.user_id, username: user.username, display_name: user.display_name }, season: sc.season, leagues: leagues.map(l => ({ league_id: l.league_id, name: l.name, status: l.status, total_rosters: l.total_rosters })) };
@@ -69,7 +80,7 @@ function trimStats(stats, keep) {
 
 async function scoringKeys(env) {
   const keys = new Set(USAGE_KEYS);
-  for (const l of await activeLeagues(env)) {
+  for (const l of await allActiveLeagues(env)) {
     const snap = await snapshotGet(env, l.league_id, 'league');
     for (const k of Object.keys(snap?.data?.scoring_settings || {})) keys.add(k);
   }
@@ -78,7 +89,7 @@ async function scoringKeys(env) {
 }
 
 async function usesIdp(env) {
-  for (const l of await activeLeagues(env)) {
+  for (const l of await allActiveLeagues(env)) {
     const snap = await snapshotGet(env, l.league_id, 'league');
     if ((snap?.data?.roster_positions || []).some(p => ['DL', 'LB', 'DB', 'IDP_FLEX'].includes(p))) return true;
   }
@@ -168,7 +179,7 @@ export async function rebuildPoints(env, sc) {
     }
   });
   await blobPut(env, `usage:${sc.season}`, usage);
-  for (const l of await activeLeagues(env)) {
+  for (const l of await allActiveLeagues(env)) {
     const snap = await snapshotGet(env, l.league_id, 'league');
     const scoring = snap?.data?.scoring_settings;
     if (!scoring) continue;
@@ -261,7 +272,16 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
   let state = await step('nfl_state', () => syncState(env));
   if (!state) state = await kvGet(env, 'nfl_state');
   const sc = seasonContext(state);
-  const leagues = leagueId ? [{ league_id: leagueId }] : await activeLeagues(env);
+  const notes = [];
+  // A person's own refresh covers their leagues; the cron covers everyone's (rotating past the cap).
+  let leagues = leagueId ? [{ league_id: leagueId }] : env.USER ? await activeLeagues(env) : await allActiveLeagues(env);
+  if (!leagueId && !env.USER && leagues.length > MAX_LEAGUES_PER_TICK) {
+    const cursor = ((await kvGet(env, 'job:league_cursor', 0)) || 0) % leagues.length;
+    const rotated = [...leagues.slice(cursor), ...leagues.slice(0, cursor)];
+    notes.push(`${leagues.length} leagues followed; synced ${MAX_LEAGUES_PER_TICK} this run, the rest on the next runs.`);
+    leagues = rotated.slice(0, MAX_LEAGUES_PER_TICK);
+    await kvPut(env, 'job:league_cursor', (cursor + MAX_LEAGUES_PER_TICK) % rotated.length);
+  }
   if (league) {
     for (const l of leagues) {
       const r = await step(`league:${l.league_id}`, () => syncLeague(env, l.league_id, sc, { daily }));
@@ -281,19 +301,43 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
   }
   let alerts = null;
   if (detect) {
-    alerts = await step('alerts', () => detectAll(env, { leaguePrev, trigger }));
+    alerts = await step('alerts', () => detectForPeople(env, { leaguePrev, leagueIds: leagues.map(l => l.league_id) }));
   }
-  const summary = { at: nowIso(), trigger, season: sc, ok: ok.map(o => o.step), failed, alerts: alerts || null };
+  const summary = { at: nowIso(), trigger, season: sc, ok: ok.map(o => o.step), failed, notes, alerts: alerts || null };
   await kvPut(env, 'last_refresh', summary);
   if (!failed.length) await kvPut(env, 'last_success', summary.at);
   await logEnd(env, logId, failed.length === 0, { ok: ok.map(o => o.step), failed });
   return summary;
 }
 
-/** Cron entry point. Decides what is due; idempotent and safe to run often. */
+/**
+ * Alert detection after a data refresh. Injury transitions are computed once for
+ * everyone, then each affected person gets their own detection run. A person's own
+ * refresh checks them plus anyone sharing the refreshed leagues; the cron checks everyone.
+ * Returns the calling person's result (or totals for the cron).
+ */
+export async function detectForPeople(env, { leaguePrev = {}, leagueIds = [] } = {}) {
+  const inj = await injuryTransitions(env);
+  let people = env.USER ? await usersFollowing(env, leagueIds) : await configuredUsers(env);
+  if (env.USER && !people.some(p => p.id === env.USER.id)) people = [env.USER, ...people];
+  const { USER, ...base } = env;
+  let mine = null; const totals = { people: 0, created: 0, suppressed: 0, sent: 0 };
+  for (const p of people) {
+    const person = USER && p.id === USER.id ? USER : p; // keep in-memory edits to the caller's row
+    const r = await detectAll(withUser(base, person), { leaguePrev, inj });
+    totals.people++; totals.created += r.created; totals.suppressed += r.suppressed; totals.sent += r.notified?.sent || 0;
+    if (USER && p.id === USER.id) mine = r;
+  }
+  return mine ? { ...mine, people_checked: totals.people } : totals;
+}
+
+/** Cron entry point. Decides what is due; idempotent and safe to run often. Runs without a person attached. */
 export async function tick(env, { trigger = 'cron', now = Date.now() } = {}) {
-  const settings = await getSettings(env);
-  if (!settings.username) return { skipped: 'Not set up yet (no Sleeper username).' };
+  if (env.USER) { const { USER, ...rest } = env; env = rest; }
+  const people = await configuredUsers(env);
+  if (!people.length) return { skipped: 'Not set up yet (no one has connected a Sleeper username).' };
+  // Refresh cadence is global and follows the owner's interval settings.
+  const settings = await getSettings(withUser(env, await ensureOwner(env)));
   const state = await kvGet(env, 'nfl_state');
   const sc = seasonContext(state);
   const games = sc.week ? await kvGet(env, `games:${sc.season}:${sc.week}`, []) : [];
@@ -317,6 +361,10 @@ export async function tick(env, { trigger = 'cron', now = Date.now() } = {}) {
     if (due.players && okSteps.has('players')) await kvPut(env, 'job:players_at', ts);
     if (due.daily) await kvPut(env, 'job:daily_at', ts);
   }
-  const briefing = await maybeSendBriefing(env, { now });
-  return { gameday, due, refresh: result ? { ok: result.ok, failed: result.failed, alerts: result.alerts } : null, briefing };
+  const briefings = [];
+  for (const p of people) {
+    try { briefings.push({ user: p.id, ...(await maybeSendBriefing(withUser(env, p), { now })) }); }
+    catch (e) { briefings.push({ user: p.id, error: String(e.message || e).slice(0, 200) }); }
+  }
+  return { gameday, due, refresh: result ? { ok: result.ok, failed: result.failed, notes: result.notes, alerts: result.alerts } : null, briefings };
 }

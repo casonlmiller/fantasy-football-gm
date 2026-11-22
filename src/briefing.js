@@ -1,9 +1,9 @@
 // Daily GM briefing: built deterministically from current data, stored per local
 // date, emailed once (idempotent across cron ticks).
 import { loadShared, buildContext, leagueActions, lineupMoveText, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
-import { activeLeagues, getSettings, kvGet, kvPut } from './store.js';
+import { activeLeagues, getSettings, kvGet, kvPut, ukey, userId } from './store.js';
 import { localParts, hhmmToMin, nowIso, formatLocal } from './time.js';
-import { deliver } from './notify.js';
+import { deliver, channels } from './notify.js';
 
 export async function buildBriefing(env, { now = Date.now() } = {}) {
   const shared = await loadShared(env);
@@ -44,8 +44,8 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
   }
   const rank = { critical: 0, important: 1, info: 2 };
   out.actions.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.gain ?? 0) - (a.gain ?? 0));
-  const since = await kvGet(env, 'last_briefing_at', '1970-01-01T00:00:00Z');
-  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(since).all();
+  const since = await kvGet(env, ukey(env, 'last_briefing_at'), '1970-01-01T00:00:00Z');
+  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE user_id = ? AND created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(userId(env), since).all();
   out.digest = (dg.results || []).map(r => ({ ...r, body: JSON.parse(r.body) }));
   const injCrit = out.injuries.filter(i => i.starting && ['Out', 'IR', 'Doubtful', 'Sus', 'PUP'].includes(i.status)).length;
   out.executive_summary = leagues.length
@@ -82,21 +82,24 @@ export async function maybeSendBriefing(env, { now = Date.now(), force = false }
   if (!settings.username) return { skipped: 'not configured' };
   const local = localParts(new Date(now), settings.timezone);
   if (!force && local.minutes < hhmmToMin(settings.briefing_time, 420)) return { skipped: 'before briefing time' };
-  const row = await env.DB.prepare('SELECT local_date, emailed_at FROM briefings WHERE local_date = ?').bind(local.date).first();
+  const uid = userId(env);
+  const row = await env.DB.prepare('SELECT local_date, emailed_at FROM briefings WHERE user_id = ? AND local_date = ?').bind(uid, local.date).first();
   if (!force && row?.emailed_at) return { skipped: 'already sent', local_date: local.date };
-  const attemptsKey = `briefing_attempts:${local.date}`;
+  const pushes = settings.email_enabled && channels(env).some(c => c.enabled);
+  if (!force && row && !pushes) return { skipped: 'already built; in-app only', local_date: local.date };
+  const attemptsKey = ukey(env, `briefing_attempts:${local.date}`);
   const attempts = (await kvGet(env, attemptsKey, 0)) || 0;
   if (!force && attempts >= 3) return { skipped: 'delivery failed 3 times today; see deliveries', local_date: local.date };
   const b = await buildBriefing(env, { now });
-  await env.DB.prepare('INSERT INTO briefings (local_date, data, created_at) VALUES (?, ?, ?) ON CONFLICT(local_date) DO UPDATE SET data = excluded.data, created_at = excluded.created_at')
-    .bind(local.date, JSON.stringify(b), nowIso()).run();
-  if (!settings.email_enabled) return { built: true, emailed: false, reason: 'email disabled in settings' };
+  await env.DB.prepare('INSERT INTO briefings (user_id, local_date, data, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, local_date) DO UPDATE SET data = excluded.data, created_at = excluded.created_at')
+    .bind(uid, local.date, JSON.stringify(b), nowIso()).run();
+  if (!pushes) return { built: true, emailed: false, reason: settings.email_enabled ? 'no notification channel set up (in-app only)' : 'notifications turned off in settings' };
   await kvPut(env, attemptsKey, attempts + 1);
-  const res = await deliver(env, 'digest', local.date, { ...briefingEmail(b, settings.timezone, env.DASHBOARD_URL), idempotencyKey: `briefing-${local.date}${force ? `-${Date.now()}` : ''}` });
+  const res = await deliver(env, 'digest', local.date, { ...briefingEmail(b, settings.timezone, env.DASHBOARD_URL), idempotencyKey: `briefing-${uid}-${local.date}${force ? `-${Date.now()}` : ''}` });
   if (res.delivered) {
-    await env.DB.prepare('UPDATE briefings SET emailed_at = ? WHERE local_date = ?').bind(nowIso(), local.date).run();
-    await kvPut(env, 'last_briefing_at', b.generated_at);
-    await env.DB.prepare("UPDATE alerts SET notify_state = 'digested' WHERE notify_state = 'queued_digest'").run();
+    await env.DB.prepare('UPDATE briefings SET emailed_at = ? WHERE user_id = ? AND local_date = ?').bind(nowIso(), uid, local.date).run();
+    await kvPut(env, ukey(env, 'last_briefing_at'), b.generated_at);
+    await env.DB.prepare("UPDATE alerts SET notify_state = 'digested' WHERE user_id = ? AND notify_state = 'queued_digest'").bind(uid).run();
   }
   return { built: true, emailed: res.delivered, local_date: local.date, detail: res.reason || res.results };
 }
