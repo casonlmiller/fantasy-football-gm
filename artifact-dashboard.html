@@ -18,7 +18,9 @@
   --line: #d5ded9;
   --text: #13201b;
   --muted: #5d6e66;
-  --accent: #0a7c89;
+  /* Accent: a light-theme value, a dark-theme value and the ink used on it in dark mode; swapped by data-accent. */
+  --acc-l: #0a7c89; --acc-d: #5cc8d6; --acc-ink-d: #062126;
+  --accent: var(--acc-l);
   --accent-ink: #ffffff;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --crit: #c8323d;
@@ -37,15 +39,19 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0b110f; --surface: #121a17; --surface-2: #18231f; --line: #263530; --text: #e4ece8; --muted: #8b9d95;
-    --accent: #5cc8d6; --accent-ink: #062126; --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
+    --accent: var(--acc-d); --accent-ink: var(--acc-ink-d); --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
     --shadow: 0 1px 2px rgb(0 0 0 / .35); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0b110f; --surface: #121a17; --surface-2: #18231f; --line: #263530; --text: #e4ece8; --muted: #8b9d95;
-  --accent: #5cc8d6; --accent-ink: #062126; --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
+  --accent: var(--acc-d); --accent-ink: var(--acc-ink-d); --crit: #f0646d; --warn: #e6b94d; --good: #4fc58f; --info: #7f918a;
   --shadow: 0 1px 2px rgb(0 0 0 / .35); color-scheme: dark;
 }
+:root[data-accent="blue"] { --acc-l: #2559b8; --acc-d: #7eb0ff; --acc-ink-d: #0a1830; }
+:root[data-accent="purple"] { --acc-l: #6b46c1; --acc-d: #b8a1ff; --acc-ink-d: #1c1238; }
+:root[data-accent="orange"] { --acc-l: #b5530c; --acc-d: #ffa45e; --acc-ink-d: #2b1404; }
+:root[data-accent="pink"] { --acc-l: #b8336e; --acc-d: #ff8fbe; --acc-ink-d: #2e0a1a; }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font-body); }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--surface); }
@@ -187,6 +193,7 @@ tr.me td { background: var(--accent-soft); }
 .banner.err { border-color: color-mix(in srgb, var(--crit) 50%, transparent); }
 .banner.warnb { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); max-width: 100%; }
+.stack > .seg { align-self: flex-start; }
 .seg button { border: 0; background: transparent; padding: 6px 12px; cursor: pointer; color: var(--muted); font-weight: 600; }
 .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 .pick { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; }
@@ -198,6 +205,10 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-
 .toggle { display: flex; align-items: center; gap: 8px; }
 .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.swatch { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 600; color: var(--text); }
+.swatch i { width: 18px; height: 18px; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .12); }
+.swatch[aria-pressed="true"] { border-color: var(--sw); box-shadow: 0 0 0 1px var(--sw); }
 .legend { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
 
 .fab { position: fixed; right: calc(20px + env(safe-area-inset-right, 0px)); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 20; box-shadow: 0 6px 20px rgb(0 0 0 / .18); border-radius: 999px; padding: 10px 18px; }
@@ -267,11 +278,31 @@ const S = {
   status: null, statusAt: null, overview: null, league: {}, leagueId: null, alerts: null,
   waivers: {}, wPos: '', rosters: {}, trade: { partner: null, give: new Set(), get: new Set(), result: null }, finder: {},
   research: { q: '', results: null, profile: null, compare: null, scouting: null, leagueView: null },
-  ss: { variant: 'optimal', cmpA: '', cmpB: '' }, alertFilter: 'open', busy: {}, errors: {}, chat: [],
+  ss: { variant: 'optimal', cmpA: '', cmpB: '' }, alertFilter: 'open', busy: {}, errors: {}, chat: [], appearance: {},
 };
 let watches = [];
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// ---------- appearance (per device, kept in this browser only) ----------
+const ACCENTS = [['teal', 'Teal', '#0a7c89', '#5cc8d6'], ['blue', 'Blue', '#2559b8', '#7eb0ff'], ['purple', 'Purple', '#6b46c1', '#b8a1ff'], ['orange', 'Orange', '#b5530c', '#ffa45e'], ['pink', 'Pink', '#b8336e', '#ff8fbe']];
+let HOST_THEME = document.documentElement.getAttribute('data-theme');
+function loadAppearance() { try { return JSON.parse(localStorage.getItem('ffgm_appearance') || '{}') || {}; } catch { return {}; } }
+function saveAppearance(a) { try { localStorage.setItem('ffgm_appearance', JSON.stringify(a)); } catch {} }
+function applyAppearance(a) {
+  const r = document.documentElement;
+  const want = a.theme === 'light' || a.theme === 'dark' ? a.theme : HOST_THEME;
+  if (want) r.setAttribute('data-theme', want); else r.removeAttribute('data-theme');
+  if (a.accent && a.accent !== 'teal') r.setAttribute('data-accent', a.accent); else r.removeAttribute('data-accent');
+}
+const isDark = () => { const t = document.documentElement.getAttribute('data-theme'); return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+// If claude.ai changes its own theme while a fixed Light/Dark choice is set, remember the host's value and keep the choice.
+new MutationObserver(() => {
+  const a = S.appearance, cur = document.documentElement.getAttribute('data-theme');
+  if ((a.theme === 'light' || a.theme === 'dark') && cur !== a.theme) { HOST_THEME = cur; applyAppearance(a); }
+  else if (a.theme !== 'light' && a.theme !== 'dark') HOST_THEME = cur;
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render()); } catch {}
+
 // Times on screen use the viewer's own device time zone; the server schedule (briefing, quiet hours) uses the saved setting.
 const DEVICE_TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } })();
 const serverTz = () => S.status?.settings?.timezone || 'America/Chicago';
@@ -702,7 +733,11 @@ function viewSettings() {
   let zones = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'UTC'];
   try { zones = Intl.supportedValuesOf('timeZone'); } catch {}
   const tog = (id, label, on) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}> ${label}</label>`;
+  const ap = S.appearance, theme = ap.theme || 'system', accent = ap.accent || 'teal', dark = isDark();
   return `<div class="view-title"><h2>Settings</h2></div>
+  ${panel('Appearance', `<div class="stack"><span class="small muted">Theme</span><div class="seg" role="group" aria-label="Theme">${[['system', 'Match Claude'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button type="button" data-themepick="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>
+    <div class="stack"><span class="small muted">Accent color</span><div class="swatches" role="group" aria-label="Accent color">${ACCENTS.map(([k, l, lc, dc]) => `<button type="button" class="swatch" data-accentpick="${k}" aria-pressed="${accent === k}" style="--sw:${dark ? dc : lc}"><i></i>${l}</button>`).join('')}</div></div>
+    <p class="note">Saved in this browser only, so each device keeps its own look. "Match Claude" follows the light or dark setting in claude.ai.</p>`)}
   <form id="settingsForm" class="section">
   ${panel('Account', `<div class="small">Sleeper user: <b>${esc(st.user?.display_name || st.user?.username || '—')}</b> (${esc(st.user?.username || '')}) · ${st.leagues.length} leagues in ${esc(st.season?.season || '')}</div>
     <div class="row"><input id="newUser" type="text" placeholder="Change Sleeper username" aria-label="Sleeper username"><button type="button" class="btn small" data-act="resetup">Re-run discovery</button><button type="button" class="btn small" data-act="fullrefresh" ${S.busy.refresh ? 'disabled' : ''}>Full rebuild (stats & history)</button></div>`)}
@@ -809,6 +844,10 @@ document.addEventListener('click', async e => {
   if (t.dataset.variant) { S.ss.variant = t.dataset.variant; return render(); }
   if (t.dataset.wpos !== undefined) { S.wPos = t.dataset.wpos; return render(); }
   if (t.dataset.afilter) { S.alertFilter = t.dataset.afilter; return render(); }
+  if (t.dataset.themepick || t.dataset.accentpick) {
+    S.appearance = { ...S.appearance, ...(t.dataset.themepick ? { theme: t.dataset.themepick } : { accent: t.dataset.accentpick }) };
+    saveAppearance(S.appearance); applyAppearance(S.appearance); return render();
+  }
   if (t.dataset.rleague) { S.research.leagueView = t.dataset.rleague; return render(); }
   if (t.dataset.alert) {
     t.disabled = true;
@@ -922,6 +961,8 @@ $('#askForm').addEventListener('submit', e => { e.preventDefault(); e.stopPropag
 $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit(); } });
 $('#chat').addEventListener('click', e => { const b = e.target.closest('[data-sugg]'); if (b) ask(b.dataset.sugg); });
 
+S.appearance = loadAppearance();
+applyAppearance(S.appearance);
 boot();
 </script>
 </body>
