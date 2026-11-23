@@ -22,7 +22,7 @@ database_id = "70dc7dd8-9a74-4824-94b2-929297ea0843"
 # you signed up to Resend with — fine for a personal app.
 EMAIL_FROM = "Fantasy GM <onboarding@resend.dev>"
 # Optional: the claude.ai URL of your dashboard artifact, used in email links.
-DASHBOARD_URL = ""
+DASHBOARD_URL = "https://claude.ai/artifact/S8oyEGJSyqcVnMrT17Uzd7"
 
 # Secrets (set with `npx wrangler secret put NAME`, never committed):
 #   ACCESS_TOKEN    long random string; becomes part of your connector URL
