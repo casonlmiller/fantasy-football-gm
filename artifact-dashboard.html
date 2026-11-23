@@ -161,6 +161,11 @@ select, input[type=text], input[type=search], input[type=time], input[type=numbe
 .pc .pts { grid-row: 1 / span 2; grid-column: 3; text-align: right; }
 .pc .pts b { font: 600 21px var(--font-display); display: block; }
 .pc .pts small { font-size: 11.5px; color: var(--muted); }
+.pc.played { background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); }
+.gs { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 0 6px; border-radius: 4px; }
+.gs.final { background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); }
+.gs.live { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+.gs.live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
 .pos { font: 700 11px var(--font-body); padding: 0 5px; border-radius: 4px; background: var(--pos-k); color: var(--pos-ink); }
 .pos.QB { background: var(--pos-qb); } .pos.RB { background: var(--pos-rb); } .pos.WR { background: var(--pos-wr); } .pos.TE { background: var(--pos-te); } .pos.K { background: var(--pos-k); } .pos.DEF { background: var(--pos-def); }
 .inj { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
@@ -339,7 +344,7 @@ function deadlineChip(iso, label = 'Set before') {
 function movesList(lu) {
   const moves = lu?.moves || [];
   if (!moves.length) return '';
-  const who = (p, cls) => p ? `<div class="who ${cls}"><span class="nm">${esc(p.name)}</span><span class="sub">${esc(p.pos)} · ${p.bye ? 'BYE' : esc(p.opp || '')}${p.inj ? ` · ${esc(p.inj)}` : ''} · ${p.has_proj === false ? `avg ${fx(p.avg)}` : `${fx(p.proj)} proj`}</span></div>` : `<div class="who ${cls}"><span class="nm muted">Empty</span></div>`;
+  const who = (p, cls) => p ? `<div class="who ${cls}"><span class="nm">${esc(p.name)}</span><span class="sub">${esc(p.pos)} · ${p.bye ? 'BYE' : esc(p.opp || '')}${p.inj ? ` · ${esc(p.inj)}` : ''} · ${p.actual != null ? `${fx(p.actual)} pts ${p.game_status === 'final' ? 'final' : 'so far'}` : p.has_proj === false ? `avg ${fx(p.avg)}` : `${fx(p.proj)} proj`}</span></div>` : `<div class="who ${cls}"><span class="nm muted">Empty</span></div>`;
   return `<div class="stack">${moves.map(m => `<div class="mv"><span class="slotk">${esc(m.slot)}</span>${who(m.out, 'out')}<span class="arrow" aria-hidden="true">→</span>${who(m.in, 'in')}<span class="pts ${m.gain > 0 ? 'up' : m.gain < 0 ? 'down' : ''}" title="Change in projected points for this slot">${sfx(m.gain)}</span></div>`).join('')}</div>
     <div class="mv-total"><span class="muted">Bench ${moves.filter(m => m.out && !moves.some(x => x.in?.id === m.out.id)).map(m => esc(m.out.name)).join(', ') || '—'}. Projected lineup ${fx(lu.current_total)} → ${fx(lu.optimal_total)}.</span><b>${sfx(lu.gain)} pts</b></div>`;
 }
@@ -440,12 +445,19 @@ function spark(vals) {
   const last = pts.filter(Boolean).at(-1);
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-label="Last ${v.length} weeks: ${v.map(x => (x == null ? '—' : x)).join(', ')}"><path d="${path}" fill="none" stroke="var(--accent)" stroke-width="1.5"/>${last ? `<circle cx="${last[0]}" cy="${last[1]}" r="2" fill="var(--accent)"/>` : ''}</svg>`;
 }
+// Once a player's game has kicked off, show what he has scored this week instead of the projection.
+const scored = p => p && p.actual != null;
+const gameChip = p => (p.game_status === 'final' ? '<span class="gs final">Final</span>' : p.game_status === 'live' ? '<span class="gs live">Live</span>' : '');
+const ptsCell = p => (!p ? '—' : scored(p) ? `<b>${fx(p.actual)}</b> <span class="muted small">${p.game_status === 'final' ? 'final' : 'live'} · proj ${p.has_proj === false ? '—' : fx(p.proj)}</span>` : fx(p.proj));
 function pcard(p, slot = '', opts = {}) {
   if (!p) return `<div class="pc"><div class="slot">${esc(slot)}</div><div class="nm empty">Empty slot</div><div class="pts"><b>0.0</b></div></div>`;
-  const sub = [`<span class="pos ${esc(p.pos)}">${esc(p.pos)}</span>`, esc(p.team || 'FA'), p.bye ? '<span class="inj out">BYE</span>' : esc(p.opp || ''), injPill(p.inj), p.locked ? '<span class="lock">🔒 locked</span>' : (p.kickoff ? `<span>${esc(fmtTime(p.kickoff))}</span>` : ''), spark(p.last)].filter(Boolean).join(' ');
-  return `<div class="pc ${opts.click !== false ? 'click' : ''}" data-player="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
+  const sub = [`<span class="pos ${esc(p.pos)}">${esc(p.pos)}</span>`, esc(p.team || 'FA'), p.bye ? '<span class="inj out">BYE</span>' : esc(p.opp || ''), injPill(p.inj), p.game_status ? gameChip(p) : p.locked ? '<span class="lock">🔒 locked</span>' : (p.kickoff ? `<span>${esc(fmtTime(p.kickoff))}</span>` : ''), spark(p.last)].filter(Boolean).join(' ');
+  const pts = scored(p)
+    ? `<b class="num scored">${fx(p.actual)}</b><small>pts · proj ${p.has_proj === false ? '—' : fx(p.proj)}</small>`
+    : `<b class="num">${p.has_proj === false ? '—' : fx(p.proj)}</b><small>${opts.metric || 'proj'} · avg ${fx(p.avg)}</small>`;
+  return `<div class="pc ${opts.click !== false ? 'click' : ''}${scored(p) ? ' played' : ''}" data-player="${esc(p.id)}" tabindex="0" role="button" aria-label="Open ${esc(p.name)}">
     <div class="slot">${esc(slot || p.pos)}</div><div class="nm">${esc(p.name)}</div>
-    <div class="pts"><b class="num">${p.has_proj === false ? '—' : fx(p.proj)}</b><small>${opts.metric || 'proj'} · avg ${fx(p.avg)}</small></div>
+    <div class="pts">${pts}</div>
     <div class="sub">${sub}</div></div>`;
 }
 function item(a, extra = '') {
@@ -622,8 +634,8 @@ function viewStartSit() {
   ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
     <p class="note">${lu.gain >= 5 ? 'Clear edge on projections.' : 'Small edge; matchup context or news can reasonably override it.'} Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: Sleeper projections (unofficial), scored with your league settings.</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
   <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
-    <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Proj</th><th>Recommended (${esc(v)})</th><th class="n">Proj</th></tr></thead><tbody>
-    ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(c?.proj)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${fx(r?.proj)}</td></tr>`; }).join('')}
+    <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended (${esc(v)})</th><th class="n">Pts / proj</th></tr></thead><tbody>
+    ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.game_status ? ` ${gameChip(c)}` : c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(c)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.game_status ? ` ${gameChip(r)}` : r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(r)}</td></tr>`; }).join('')}
     </tbody></table></div><div class="small muted">Recommended total: ${recTotal}. ${esc(lu.posture_note || '')}</div><p class="note">${esc(lu.variants.note)}</p></section>
   ${panel('Compare two players', `<div class="row"><select id="cmpA" aria-label="First player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpA ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select><span class="muted">vs</span><select id="cmpB" aria-label="Second player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpB ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select></div>
     ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Floor (p25)', 'floor'], ['Ceiling (p75)', 'ceiling'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}

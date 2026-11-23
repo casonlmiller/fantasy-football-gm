@@ -64,6 +64,12 @@ export async function buildContext(env, leagueId, shared) {
   const owner = {};
   for (const r of rosters) for (const pid of [...(r.players || []), ...(r.reserve || []), ...(r.taxi || [])]) owner[pid] = r.roster_id;
 
+  // This week's points so far, as Sleeper reports them in the matchups feed (league scoring,
+  // updated on each refresh). Sleeper only lists rostered players, so free agents have none.
+  const scoredNow = {};
+  for (const m of snaps.matchups?.data || []) for (const [pid, pts] of Object.entries(m.players_points || {})) scoredNow[pid] = pts;
+  const scoredAt = snaps.matchups?.fetched_at || null;
+
   const cache = new Map();
   function pinfo(pid) {
     if (!pid || pid === '0') return null;
@@ -95,6 +101,10 @@ export async function buildContext(env, leagueId, shared) {
       value_source: projPts !== null ? 'projection' : (bye || out ? 'none' : (avg != null ? 'recent_avg' : 'none')),
       bye, locked, out,
       kickoff: g?.kickoff || null, opp: g ? `${g.is_home ? 'vs' : '@'} ${g.opp}` : (pr?.opp ? `vs ${pr.opp}` : null), game_state: g?.state || null,
+      // Points scored this week once the game has kicked off: 'live' while it is on, 'final' after.
+      actual: locked && !bye ? (scoredNow[pid] != null ? r1(scoredNow[pid]) : owner[pid] !== undefined ? 0 : null) : null,
+      game_status: !locked || bye ? null : g?.state === 'post' ? 'final' : 'live',
+      scored_at: locked && !bye ? scoredAt : null,
       games: played.length, avg, ros: avg ?? (projPts ?? 0),
       floor: sorted.length >= 3 ? r1(percentile(sorted, 0.25)) : null,
       ceiling: sorted.length >= 3 ? r1(percentile(sorted, 0.75)) : null,
@@ -138,7 +148,8 @@ export function card(ctx, pid) {
   const p = ctx.pinfo(pid);
   if (!p) return null;
   return { id: p.id, name: p.name, pos: p.primary, team: p.team, inj: p.inj, proj: p.proj, avg: p.avg, floor: p.floor, ceiling: p.ceiling,
-    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, value_source: p.value_source, games: p.games };
+    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, value_source: p.value_source, games: p.games,
+    actual: p.actual, game_status: p.game_status };
 }
 
 /** Lineup analysis for my team (current vs optimal + safe/upside variants). */

@@ -131,6 +131,8 @@ function makeLeague(id, name, scoring, positions, type, waiverType, myRosterId, 
         const r = rosters[rid - 1];
         const pp = {};
         if (w < WEEK) for (const pid of r.players) { const row = statsByWeek[w].find(x => x.player_id === pid); if (row) pp[pid] = indepPts(row.stats, players[pid].position); }
+        // Current week: players in the game that already kicked off have live points.
+        if (w === WEEK) for (const pid of r.players) if (LOCKED_TEAMS.includes(players[pid].team)) pp[pid] = 11.5;
         const pts = w < WEEK ? Math.round(Object.values(pp).sort((x, y) => y - x).slice(0, slots.length).reduce((x, y) => x + y, 0) * 100) / 100 : (w === WEEK ? 21.4 : 0);
         matchups[w].push({ roster_id: rid, matchup_id: mi + 1, points: pts, starters: w === WEEK || w < WEEK ? r.starters : [], players: r.players, players_points: pp });
       }

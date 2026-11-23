@@ -112,6 +112,12 @@ check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.benc
   for (const m of lu.moves) applied[m.index] = m.in?.id ?? null;
   check('slot moves turn the current lineup into the optimal one', lu.moves.every(m => (lu.current[m.index]?.id ?? null) === (m.out?.id ?? null)) && applied.every((id, i) => id === (lu.optimal[i]?.id ?? null)));
 }
+{
+  const rb1 = lu.current.find(p => p?.id === MY.rb1), open = lu.current.find(p => p && !p.locked && !p.bye);
+  const mPts = (L1.matchups[WEEK] || []).find(m => m.roster_id === 3)?.players_points?.[MY.rb1];
+  check('started game: card shows points scored this week', rb1?.game_status === 'live' && mPts === 11.5 && rb1.actual === 11.5, `${rb1?.actual} (feed ${mPts})`);
+  check('game not started: no score shown', open && open.actual === null && open.game_status === null);
+}
 check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));

@@ -6,6 +6,12 @@
       "runtimeExecutable": "C:\\Program Files\\nodejs\\node.exe",
       "runtimeArgs": ["test/ui/preview-live.mjs", "8790"],
       "port": 8790
+    },
+    {
+      "name": "dashboard-prod",
+      "runtimeExecutable": "C:\\Program Files\\nodejs\\node.exe",
+      "runtimeArgs": ["test/ui/preview-live.mjs", "8791", "--prod"],
+      "port": 8791
     }
   ]
 }
