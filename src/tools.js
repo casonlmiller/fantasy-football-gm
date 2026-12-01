@@ -9,6 +9,7 @@ import { createUser, listUsers, reissueToken, setDisabled, updateUserFields } fr
 import { isValidTimeZone, nowIso } from './time.js';
 import { SOURCES } from './sources.js';
 import { r1 } from './scoring.js';
+import { zeroStarters } from './zeros.js';
 
 const S = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = description => ({ type: 'string', description });
@@ -118,7 +119,8 @@ export const TOOLS = [
         const i = c.pinfo(player_id); const rid = c.owner[player_id]; const r = c.rosters.find(x => x.roster_id === rid);
         const log = (await blobGet(env, `pts:${l.league_id}`, {}))[player_id] || [];
         per.push({ league: c.league.name, league_id: c.leagueId, format: c.formatTags, ownership: rid === undefined ? 'available' : r === c.myRoster ? 'mine' : `rostered by ${c.teamName(r)}`,
-          proj: i.proj, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye });
+          proj: i.proj, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye,
+          actual: i.actual, game_status: i.game_status, implied: i.implied, spread: i.spread, total: i.total, wx: i.wx, market: i.market, flags: i.flags });
       }
       const team = p?.t;
       const sched = (shared.schedule || []).filter(g => (g.home === team || g.away === team) && g.week >= (shared.sc.week || 1)).sort((a, b) => a.week - b.week).slice(0, 6)
@@ -128,8 +130,15 @@ export const TOOLS = [
       return { id: player_id, name: p?.n || shared.proj[player_id]?.n, pos: p?.p, positions: p?.fp, team, status: p?.st, injury: p?.inj ? { status: p.inj, body_part: p.ib, notes: p.in } : null,
         age: p?.age, years_exp: p?.exp, depth_chart_order: p?.dc, news_updated: p?.nu ? new Date(p.nu).toISOString() : null,
         usage: shared.usage[player_id] || [], upcoming: sched, bye_week: byeWeek, leagues: per,
-        notes: 'Sleeper\'s public API provides injury status and a news timestamp but not news articles. Projections and weekly stats come from Sleeper\'s unofficial endpoints, scored with each league\'s settings.',
-        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched] };
+        news: shared.news[player_id] || [], practice: shared.practice[player_id] || null, expected: shared.xfp[player_id] || null,
+        notes: 'Projections and weekly stats come from Sleeper\'s unofficial endpoints, scored with each league\'s settings. Headlines are from ESPN; practice reports from the official NFL injury report (via nflverse); expected points from the ffopportunity model (PPR, last four weeks); market value from FantasyCalc. These are context, not part of the projection.',
+        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched, SOURCES.espn_news, SOURCES.nflverse_injuries, SOURCES.ffopportunity, SOURCES.espn_odds, SOURCES.open_meteo, SOURCES.fantasycalc] };
+    } },
+  { name: 'gm_zero_starters', description: 'Every starting-lineup player who scored exactly 0 or below in a finalized week of one league (all teams): week, team, player, slot, points, plus totals per team and repeat offenders. Pick a past season (followed through Sleeper\'s linked previous leagues) or "all".', inputSchema: S({ league_id: str('Sleeper league id (current season)'), season: str('Season year, e.g. "2025", or "all"; defaults to the current season') }, ['league_id']), annotations: READ,
+    run: async (env, { league_id, season }) => {
+      const id = await requireLeague(env, league_id);
+      const sc = seasonContext(await kvGet(env, 'nfl_state'));
+      return zeroStarters(env, id, { season: season || null, meId: env.USER?.sleeper_user?.user_id || null, currentSeason: sc.season, currentWeek: sc.week });
     } },
   { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
     run: async (env, { status = 'all', limit = 60, include_simulated = true } = {}) => {

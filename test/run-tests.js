@@ -1,7 +1,7 @@
 // End-to-end tests against the real Worker code with D1 on SQLite and a mocked network.
 import { readFileSync } from 'node:fs';
 import { D1 } from './d1shim.js';
-import { installFetch, net, L1, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK } from './fixtures.js';
+import { installFetch, net, L1, L1P, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK } from './fixtures.js';
 import worker, { handleRpc } from '../src/index.js';
 import { SCHEMA } from '../src/schema.js';
 import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
@@ -118,6 +118,25 @@ check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.benc
   check('started game: card shows points scored this week', rb1?.game_status === 'live' && mPts === 11.5 && rb1.actual === 11.5, `${rb1?.actual} (feed ${mPts})`);
   check('game not started: no score shown', open && open.actual === null && open.game_status === null);
 }
+// ---- Extra sources: lines, weather, practice, news, expected points ----
+{
+  const all = [...lu.current.filter(Boolean), ...lu.optimal.filter(Boolean), ...lu.bench];
+  const byId = id => all.find(p => p.id === id);
+  const qb = byId(MY.qb);
+  const fav = qb.spread != null && qb.spread < 0;
+  check('betting line: total and projected team points', qb.total === 56 && qb.implied === (fav ? 29.8 : 26.3), `total ${qb.total}, implied ${qb.implied}, spread ${qb.spread}`);
+  const outdoor = all.filter(p => p.wx);
+  const windy = outdoor.find(p => ['QB', 'WR', 'TE', 'K'].includes(p.pos));
+  check('weather at kickoff for outdoor games, with a wind flag', outdoor.length > 0 && outdoor.every(p => p.wx.wind === 22) && (!windy || windy.flags.some(f => f.text.startsWith('Wind 22 mph'))), `${outdoor.length} outdoor players`);
+  check('indoor games have no weather', all.filter(p => !p.wx && !p.bye && p.kickoff && !p.locked).length > 0);
+  const wr2 = byId(MY.wr2), te = byId(MY.te);
+  check('practice report: did not practice flagged', wr2.practice?.practice?.startsWith('Did Not') && wr2.flags.some(f => f.text === 'Did not practice' && f.tone === 'bad'));
+  check('practice report: full practice flagged as good', te.practice?.status === 'Questionable' && te.flags.some(f => f.text === 'Full practice' && f.tone === 'good'));
+  check('news headline attached to the player', /ankle/.test(qb.news?.headline || ''));
+  const brb = byId(MY.benchRb);
+  check('expected points: unlucky player flagged', brb.xfp?.xfp === 12 && brb.xfp?.fp === 6 && brb.flags.some(f => f.text.startsWith('Unlucky')), JSON.stringify(brb.xfp));
+  check('league sources list the new feeds', ['lines', 'weather', 'practice', 'news', 'expected_points', 'market'].every(k => d1.sources[k]?.name));
+}
 check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
@@ -127,10 +146,33 @@ const ros = await call('gm_rosters', { league_id: 'L1' });
 const partner = ros.teams.find(t => !t.is_me);
 const ev = await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [MY.benchRb], get: [partner.players[0].id] });
 check('trade evaluator returns verdict', ['Accept', 'Negotiate', 'Decline'].includes(ev.verdict) && typeof ev.you.ros_delta === 'number', `${ev.verdict}: ${ev.reasons[0]}`);
+check('trade shows FantasyCalc market values beside the verdict', ev.market?.give > 0 && ev.market?.get > 0 && ev.reasons.some(r => r.startsWith('Trade market (FantasyCalc')) && /dynasty|redraft/.test(ev.market.format), `${ev.market?.give} vs ${ev.market?.get} (${ev.market?.format})`);
 let rejected = false; try { await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [partner.players[0].id], get: [] }); } catch { rejected = true; }
 check('trade evaluator rejects players not on my roster', rejected);
 const tf = await call('gm_trade_finder', { league_id: 'L1' });
 check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0), `${tf.proposals.length} proposals`);
+
+// ---- Zero-or-worse starters ----
+{
+  const z = await call('gm_zero_starters', { league_id: 'L1' });
+  // Independent count from the raw fixture: every starter slot scored <= 0 in finalized weeks 1..WEEK-1.
+  let expected = 0; for (let w = 1; w < WEEK; w++) for (const m of L1.matchups[w]) m.starters_points.forEach(p => { if (p <= 0) expected++; });
+  check('zero starters: current season counts every starter slot scored <= 0', z.season === '2026' && z.rows.length === expected && expected > 0, `${z.rows.length} vs ${expected}`);
+  check('zero starters: only finalized weeks (never the week in progress)', z.rows.every(r => r.week < WEEK) && z.per_season[0].through_week === WEEK - 1);
+  check('zero starters: lists linked past seasons', z.seasons.map(s => s.season).join() === '2026,2025');
+  check('zero starters: per-team totals add up', z.by_team.reduce((t, a) => t + a.count, 0) === z.rows.length && z.totals.count === z.rows.length);
+  const p = await call('gm_zero_starters', { league_id: 'L1', season: '2025' });
+  const key = r => `${r.week}:${r.roster_id}:${r.slot}:${r.player_id}:${r.points}`;
+  check('zero starters: past season rows exact (0, negative, empty slot)', p.rows.map(key).join('|') === [`1:3:DEF:${MY.def}:-2`, `1:3:RB:${MY.rb2}:0`, `2:1:K:${MY.k}:-1.5`, '3:3:FLEX:null:0'].join('|'), p.rows.map(key).join('|'));
+  check('zero starters: totals split zeros, negatives and empty slots', p.totals.zeros === 1 && p.totals.negatives === 2 && p.totals.empty === 1 && p.totals.points === -3.5, JSON.stringify(p.totals));
+  check('zero starters: my team marked, team names, playoff weeks flagged', p.by_team[0].is_me && p.by_team[0].count === 3 && p.by_team[0].team === 'GM Test Squad' && p.rows.find(r => r.week === 3).phase === 'playoffs' && p.rows.find(r => r.week === 1).phase === 'regular');
+  const before = net.calls.filter(c => c.url.includes('/league/L1P/matchups')).length;
+  await call('gm_zero_starters', { league_id: 'L1', season: '2025' });
+  check('zero starters: a finished season is cached (no refetch)', net.calls.filter(c => c.url.includes('/league/L1P/matchups')).length === before && before === 3, `${before} fetches`);
+  const all = await call('gm_zero_starters', { league_id: 'L1', season: 'all' });
+  check('zero starters: "all" combines seasons, grouped by manager', all.rows.length === z.rows.length + p.rows.length && all.per_season.length === 2 && all.by_team.reduce((t, a) => t + a.count, 0) === all.rows.length);
+  check('zero starters: unknown season rejected', await (async () => { try { await call('gm_zero_starters', { league_id: 'L1', season: '1999' }); return false; } catch { return true; } })());
+}
 
 // ---- Player research / overview ----
 const search = await call('gm_player_search', { query: players[MY.qb].last_name });
@@ -228,6 +270,16 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   check('A11 projection outage keeps previous projections', r2.failed.some(f => f.step === 'projections') && (await call('gm_league', { league_id: 'L1' })).lineup.current.some(p => p?.proj > 0));
 }
 
+// ---- An optional source failing is reported but does not mark the refresh as failed ----
+{
+  await env.DB.prepare("DELETE FROM kv WHERE k = 'news'").run(); // make the news step due
+  net.fail.add('/nfl/news');
+  const r = await call('gm_refresh', {});
+  net.fail.clear();
+  const st = await call('gm_status');
+  check('optional source failure is reported, data still counts as fresh', r.failed.some(f => f.step === 'news') && st.last_success === r.at, JSON.stringify(r.failed));
+}
+
 // ---- Background job via scheduled() (acceptance 7, local) ----
 {
   await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'job:%'").run();
@@ -307,6 +359,8 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const ol1 = await call('gm_league', { league_id: 'L1' });
   check('shared league: each person sees their own team', fl1.me.roster_id === 1 && ol1.me.roster_id === 3, `friend ${fl1.me.roster_id}, owner ${ol1.me.roster_id}`);
   check('a person cannot open a league they do not follow', await rejects(() => callAs(tok, 'gm_league', { league_id: 'L2' })));
+  const fz = await callAs(tok, 'gm_zero_starters', { league_id: 'L1', season: '2025' });
+  check('zero starters: "my team" is per person', fz.rows.filter(r => r.is_me).every(r => r.roster_id === 1) && fz.rows.some(r => r.is_me) && await rejects(() => callAs(tok, 'gm_zero_starters', { league_id: 'L2' })));
   check('owner still follows both leagues', (await call('gm_status')).leagues.length === 2);
 
   await callAs(tok, 'gm_settings_update', { timezone: 'America/Los_Angeles' });

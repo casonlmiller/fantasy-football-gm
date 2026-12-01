@@ -66,7 +66,7 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 
 ## Local tests
 
-`npm test` runs 102 end-to-end checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders every dashboard view in headless Chrome against that backend.
+`npm test` runs 125 end-to-end checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders every dashboard view in headless Chrome against that backend.
 
 ## Monitoring schedule (defaults; change them in Settings)
 

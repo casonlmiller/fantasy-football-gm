@@ -46,7 +46,8 @@ function candidateFromAction(ctx, a, sourceAt) {
       title: a.title,
       body: { player: p ? { id: p.id, name: p.name, pos: p.primary, team: p.team } : null,
         what_changed: a.kind === 'empty' ? 'A starting lineup slot has no player.' : `${p?.name} status: ${status}${p?.inj_body ? ` (${p.inj_body})` : ''}.`,
-        why: a.kind === 'risk' ? `${p?.name} is in your starting lineup and may not play.` : 'This starting slot is projected to score 0 points.',
+        why: (a.kind === 'risk' ? `${p?.name} is in your starting lineup and may not play.` : 'This starting slot is projected to score 0 points.')
+          + (p?.practice?.practice ? ` Practice report: ${p.practice.practice}.` : '') + (p?.news ? ` Latest news: ${p.news.headline}` : ''),
         action: a.action, deadline: a.deadline || null, source, link } };
   }
   if (a.kind === 'optimize') {

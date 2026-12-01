@@ -3,6 +3,7 @@
 import { kvGet, blobGet, snapshotsForLeague, getSettings, activeLeagues } from './store.js';
 import { fantasyPoints, optimizeLineup, starterSlots, eligible, scoringFormat, percentile, mean, stdev, r1, slotLabel } from './scoring.js';
 import { SOURCES } from './sources.js';
+import { marketFormat } from './extras.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -22,19 +23,30 @@ export async function loadShared(env) {
   const [state, settings, players] = await Promise.all([kvGet(env, 'nfl_state'), getSettings(env), blobGet(env, 'players', {})]);
   const me = env.USER?.sleeper_user || null; // whose team "my roster" means
   const sc = seasonContext(state);
-  const [proj, games, schedule, usage, trending] = await Promise.all([
+  const [proj, games, schedule, usage, trending, wx, news, practice, xfp] = await Promise.all([
     sc.week ? blobGet(env, `proj:${sc.season}:${sc.week}`, {}) : {},
     sc.week ? kvGet(env, `games:${sc.season}:${sc.week}`, []) : [],
     kvGet(env, `schedule:${sc.season}`, []),
     blobGet(env, `usage:${sc.season}`, {}),
     kvGet(env, 'trending_add', []),
+    sc.week ? kvGet(env, `wx:${sc.season}:${sc.week}`, {}) : {},
+    blobGet(env, 'news', {}),
+    sc.week ? kvGet(env, `practice:${sc.season}:${sc.week}`, {}) : {},
+    blobGet(env, `xfp:${sc.season}`, {}),
   ]);
   const meta = {
     proj: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj:${sc.season}:${sc.week}`).first(),
     players: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('players').first(),
     games: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`games:${sc.season}:${sc.week}`).first(),
   };
-  return { state, sc, settings, players, me, proj: proj || {}, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [], meta };
+  meta.extras = {
+    wx: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`wx:${sc.season}:${sc.week}`).first(),
+    news: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('news').first(),
+    practice: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`practice:${sc.season}:${sc.week}`).first(),
+    xfp: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`xfp:${sc.season}`).first(),
+  };
+  return { state, sc, settings, players, me, proj: proj || {}, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
+    wx: wx || {}, news: news || {}, practice: practice || {}, xfp: xfp || {}, meta };
 }
 
 export async function buildContext(env, leagueId, shared) {
@@ -69,6 +81,58 @@ export async function buildContext(env, leagueId, shared) {
   const scoredNow = {};
   for (const m of snaps.matchups?.data || []) for (const [pid, pts] of Object.entries(m.players_points || {})) scoredNow[pid] = pts;
   const scoredAt = snaps.matchups?.fetched_at || null;
+  // Trade-market values for this league's format (FantasyCalc), keyed by Sleeper id.
+  const market = marketFormat(league);
+  const marketValues = (await kvGet(env, `fc:${market.key}`, {})) || {};
+  const marketAt = (await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`fc:${market.key}`).first())?.updated_at || null;
+
+  /**
+   * Betting line, weather, practice report, news, expected points and snap trend for one
+   * player, plus short flags (tone good/warn/bad) used as start/sit and waiver context.
+   * None of this changes projections; it is shown beside them.
+   */
+  function gameContext(pid, primary, team, g, bye, use) {
+    const flags = [];
+    const odds = g?.odds || null;
+    const implied = odds?.implied?.[team] ?? null;
+    const spread = odds && odds.spread != null && team ? (odds.fav === team ? -odds.spread : odds.fav ? odds.spread : 0) : null;
+    if (!bye && implied != null && primary !== 'DEF') {
+      if (implied >= 26.5) flags.push({ tone: 'good', text: `High team total (~${implied} pts)` });
+      else if (implied <= 18) flags.push({ tone: 'warn', text: `Low team total (~${implied} pts)` });
+    }
+    if (!bye && primary === 'DEF' && implied != null) {
+      const oppImplied = odds?.implied?.[g.opp] ?? null;
+      if (oppImplied != null && oppImplied <= 18) flags.push({ tone: 'good', text: `Opponent projected ~${oppImplied} pts` });
+    }
+    const wx = !bye && team && g?.indoor === false ? shared.wx?.[team] || null : null;
+    if (wx && ['QB', 'WR', 'TE', 'K'].includes(primary)) {
+      if (wx.wind >= 15 || wx.gust >= 28) flags.push({ tone: 'bad', text: `Wind ${wx.wind} mph${wx.gust >= 25 ? `, gusts ${wx.gust}` : ''}` });
+      else if (wx.precip >= 60) flags.push({ tone: 'warn', text: `Rain or snow likely (${wx.precip}%)` });
+    }
+    const pr = shared.practice?.[pid] || null;
+    if (pr?.practice) {
+      const p = pr.practice.toLowerCase();
+      if (p.startsWith('did not')) flags.push({ tone: 'bad', text: 'Did not practice' });
+      else if (p.startsWith('limited')) flags.push({ tone: 'warn', text: 'Limited in practice' });
+      else if (p.startsWith('full') && pr.status) flags.push({ tone: 'good', text: 'Full practice' });
+    }
+    const x = shared.xfp?.[pid] || null;
+    if (x && x.weeks >= 3) {
+      const d = Math.round((x.fp - x.xfp) * 10) / 10;
+      if (d <= -3 && x.xfp >= 8) flags.push({ tone: 'good', text: `Unlucky: ${x.fp} pts vs ${x.xfp} expected` });
+      else if (d >= 4) flags.push({ tone: 'warn', text: `Running hot: ${x.fp} pts vs ${x.xfp} expected` });
+    }
+    const snaps = (use || []).filter(u => u.snp_pct != null).map(u => u.snp_pct);
+    let snapTrend = null;
+    if (snaps.length >= 3) {
+      const recent = mean(snaps.slice(-2)), prior = mean(snaps.slice(0, -2));
+      snapTrend = { recent: Math.round(recent * 100), prior: Math.round(prior * 100) };
+      if (recent - prior >= 0.15) flags.push({ tone: 'good', text: `Snap share up ${snapTrend.prior}% → ${snapTrend.recent}%` });
+      else if (prior - recent >= 0.2) flags.push({ tone: 'warn', text: `Snap share down ${snapTrend.prior}% → ${snapTrend.recent}%` });
+    }
+    const news = (shared.news?.[pid] || [])[0] || null;
+    return { implied, spread, total: odds?.total ?? null, wx, practice: pr, xfp: x, snap_trend: snapTrend, news, flags: flags.slice(0, 4) };
+  }
 
   const cache = new Map();
   function pinfo(pid) {
@@ -105,6 +169,8 @@ export async function buildContext(env, leagueId, shared) {
       actual: locked && !bye ? (scoredNow[pid] != null ? r1(scoredNow[pid]) : owner[pid] !== undefined ? 0 : null) : null,
       game_status: !locked || bye ? null : g?.state === 'post' ? 'final' : 'live',
       scored_at: locked && !bye ? scoredAt : null,
+      ...gameContext(pid, primary, team, g, bye, usage[pid]),
+      market: marketValues[pid] ? { value: marketValues[pid].v, rank: marketValues[pid].rank, pos_rank: marketValues[pid].pos_rank, trend: marketValues[pid].trend } : null,
       games: played.length, avg, ros: avg ?? (projPts ?? 0),
       floor: sorted.length >= 3 ? r1(percentile(sorted, 0.25)) : null,
       ceiling: sorted.length >= 3 ? r1(percentile(sorted, 0.75)) : null,
@@ -119,7 +185,7 @@ export async function buildContext(env, leagueId, shared) {
   const managerName = r => userById[r?.owner_id]?.display_name || 'Unclaimed';
 
   return {
-    leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner,
+    leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner, market, marketAt,
     scheduleKnown, settingsL: league.settings || {}, formatTags: scoringFormat(scoring, league.roster_positions || []),
     leagueType: ({ 0: 'Redraft', 1: 'Keeper', 2: 'Dynasty' })[league.settings?.type] || 'Redraft',
   };
@@ -149,7 +215,10 @@ export function card(ctx, pid) {
   if (!p) return null;
   return { id: p.id, name: p.name, pos: p.primary, team: p.team, inj: p.inj, proj: p.proj, avg: p.avg, floor: p.floor, ceiling: p.ceiling,
     opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, value_source: p.value_source, games: p.games,
-    actual: p.actual, game_status: p.game_status };
+    actual: p.actual, game_status: p.game_status,
+    implied: p.implied, spread: p.spread, total: p.total, wx: p.wx, practice: p.practice, xfp: p.xfp, snap_trend: p.snap_trend,
+    news: p.news ? { headline: p.news.headline, published: p.news.published, link: p.news.link } : null,
+    market: p.market?.value ?? null, flags: p.flags };
 }
 
 /** Lineup analysis for my team (current vs optimal + safe/upside variants). */
@@ -287,8 +356,11 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     if (trend[f.id]) reasons.push(`${trend[f.id].toLocaleString('en-US')} Sleeper adds in the last 24h`);
     if (f.usage?.length) {
       const u = f.usage[f.usage.length - 1];
-      if (u.snp_pct != null) reasons.push(`${Math.round(u.snp_pct * 100)}% snap share in week ${u.w}`);
+      if (u.snp_pct != null && !f.snap_trend) reasons.push(`${Math.round(u.snp_pct * 100)}% snap share in week ${u.w}`);
     }
+    // Role, luck and practice context (game-day weather/totals stay on the start/sit side).
+    for (const fl of (f.flags || []).filter(x => !/team total|Wind|Rain|Opponent projected/.test(x.text))) reasons.push(fl.text);
+    if (f.news) reasons.push(`News: ${f.news.headline}`);
     let bid = null;
     if (faab) {
       const pct = best.score >= 8 ? [15, 25] : best.score >= 5 ? [8, 15] : best.score >= 3 ? [3, 8] : [0, 2];
@@ -357,12 +429,27 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
     }
   }
   if ((picks.give || []).length || (picks.get || []).length) risks.push('Draft picks are listed but not valued numerically; weigh them yourself.');
+  const market = marketCompare(ctx, give, get);
+  if (market.give && market.get) {
+    why.push(`Trade market (FantasyCalc, ${market.format}): you give ${market.give.toLocaleString('en-US')} in value and get ${market.get.toLocaleString('en-US')} (${market.diff >= 0 ? '+' : ''}${market.diff_pct}%).`);
+    if (market.diff_pct <= -25) risks.push(`By trade-market value you give up about ${Math.abs(market.diff_pct)}% more than you get.`);
+  }
   return {
     partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
     give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks,
-    you: mine, them: theirs, verdict, reasons: why, risks,
+    you: mine, them: theirs, verdict, reasons: why, risks, market,
     method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) recent per-game averages (last ≤6 games, league scoring) as the rest-of-season proxy. Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
   };
+}
+
+/** Sum of FantasyCalc values on each side; the verdict above stays lineup-based. */
+export function marketCompare(ctx, give, get) {
+  const val = ids => ids.reduce((t, p) => t + (ctx.pinfo(p)?.market?.value ?? 0), 0);
+  const missing = [...give, ...get].filter(p => ctx.pinfo(p)?.market?.value == null).map(p => ctx.pinfo(p)?.name || p);
+  const g = val(give), t = val(get);
+  return { give: g || null, get: t || null, diff: g && t ? t - g : null, diff_pct: g && t ? Math.round((t - g) / g * 100) : null, missing,
+    format: `${ctx.market.dynasty ? 'dynasty' : 'redraft'}, ${ctx.market.qbs === 2 ? 'superflex' : '1QB'}, ${ctx.market.teams} teams, ${ctx.market.ppr} PPR`,
+    source: { name: SOURCES.fantasycalc.name, at: ctx.marketAt }, note: 'Crowd-sourced trade values; context only. Players without a value count as 0.' };
 }
 
 export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
@@ -387,7 +474,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
       const gap = Math.abs(f.ev.you.ros_delta - f.ev.them.ros_delta);
       proposals.push({
         partner: f.ev.partner, give: [card(ctx, f.a.id)], get: [card(ctx, f.b.id)],
-        your_gain: f.ev.you.ros_delta, their_gain: f.ev.them.ros_delta, your_week_delta: f.ev.you.week_delta,
+        your_gain: f.ev.you.ros_delta, their_gain: f.ev.them.ros_delta, your_week_delta: f.ev.you.week_delta, market_diff_pct: f.ev.market.diff_pct,
         fairness: gap <= 1 ? 'Balanced' : f.ev.you.ros_delta > f.ev.them.ros_delta ? 'Favors you' : 'Favors them',
         why_they_might: `Their lineup improves by ${f.ev.them.ros_delta} pts/week by adding a ${f.a.primary} while giving up ${f.b.primary} depth.`,
         risks: f.ev.risks,
@@ -572,6 +659,12 @@ export async function leagueDashboard(env, leagueId, shared) {
       projections: { ...SOURCES.sleeper_proj, fetched_at: ctx.shared.meta.proj?.updated_at || null },
       players: { ...SOURCES.sleeper, fetched_at: ctx.shared.meta.players?.updated_at || null },
       kickoffs: { ...SOURCES.espn_scoreboard, fetched_at: ctx.shared.meta.games?.updated_at || null, known: ctx.scheduleKnown },
+      lines: { ...SOURCES.espn_odds, fetched_at: ctx.shared.meta.games?.updated_at || null },
+      weather: { ...SOURCES.open_meteo, fetched_at: ctx.shared.meta.extras?.wx?.updated_at || null },
+      practice: { ...SOURCES.nflverse_injuries, fetched_at: ctx.shared.meta.extras?.practice?.updated_at || null },
+      news: { ...SOURCES.espn_news, fetched_at: ctx.shared.meta.extras?.news?.updated_at || null },
+      expected_points: { ...SOURCES.ffopportunity, fetched_at: ctx.shared.meta.extras?.xfp?.updated_at || null },
+      market: { ...SOURCES.fantasycalc, fetched_at: ctx.marketAt, format: marketCompare(ctx, [], []).format },
     },
   };
 }
