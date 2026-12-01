@@ -7,11 +7,13 @@ import { fantasyPoints } from './scoring.js';
 import { nowIso, minutesSince } from './time.js';
 import { detectAll, injuryTransitions } from './alerts.js';
 import { maybeSendBriefing } from './briefing.js';
+import { syncWeather, syncNews, syncPractice, syncExpected, syncMarket } from './extras.js';
 import { withUser, ensureOwner, configuredUsers, usersFollowing, updateUserFields } from './users.js';
 
 // Guard against one cron run fetching too much: beyond this many leagues the
 // shared refresh rotates through them across ticks.
 export const MAX_LEAGUES_PER_TICK = 40;
+const EXTRA_STEPS = new Set(['weather', 'news', 'practice_reports', 'expected_points', 'market_values']);
 
 const FANTASY_POS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
 const IDP_POS = new Set(['DL', 'LB', 'DB', 'DE', 'DT', 'CB', 'S']);
@@ -120,8 +122,11 @@ export async function syncGames(env, sc) {
   if (!sc.week) return { skipped: 'no active week' };
   const games = await espnWeek(sc.season, sc.week, sc.mode === 'postseason' ? 3 : 2);
   if (!games.length) throw new Error('ESPN scoreboard returned no games; kept previous kickoff data.');
+  // ESPN drops a game's line once it is over; keep the last one we saw.
+  const prev = Object.fromEntries(((await kvGet(env, `games:${sc.season}:${sc.week}`, [])) || []).map(g => [g.id, g]));
+  for (const g of games) if (!g.odds && prev[g.id]?.odds) g.odds = prev[g.id].odds;
   await kvPut(env, `games:${sc.season}:${sc.week}`, games);
-  return { games: games.length };
+  return { games: games.length, lines: games.filter(g => g.odds).length };
 }
 
 export async function syncSchedule(env, sc) {
@@ -293,11 +298,17 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
     await step('projections', () => syncProjections(env, sc));
     await step('kickoffs', () => syncGames(env, sc));
     await step('trending', () => syncTrending(env));
+    // Extra context (each throttles itself, so most runs skip quickly).
+    await step('weather', async () => syncWeather(env, sc, await kvGet(env, `games:${sc.season}:${sc.week}`, [])));
+    await step('news', () => syncNews(env));
+    await step('practice_reports', () => syncPractice(env, sc));
   }
   if (daily || players) {
     await step('schedule', () => syncSchedule(env, sc));
     const st = await step('stats', () => syncStats(env, sc));
     if (st?.changed || daily) await step('league_points', () => rebuildPoints(env, sc));
+    await step('expected_points', () => syncExpected(env, sc));
+    await step('market_values', () => syncMarket(env));
   }
   let alerts = null;
   if (detect) {
@@ -305,8 +316,10 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
   }
   const summary = { at: nowIso(), trigger, season: sc, ok: ok.map(o => o.step), failed, notes, alerts: alerts || null };
   await kvPut(env, 'last_refresh', summary);
-  if (!failed.length) await kvPut(env, 'last_success', summary.at);
-  await logEnd(env, logId, failed.length === 0, { ok: ok.map(o => o.step), failed });
+  // Optional context sources are reported but do not make a refresh count as failed.
+  const coreFailed = failed.filter(f => !EXTRA_STEPS.has(f.step));
+  if (!coreFailed.length) await kvPut(env, 'last_success', summary.at);
+  await logEnd(env, logId, coreFailed.length === 0, { ok: ok.map(o => o.step), failed });
   return summary;
 }
 

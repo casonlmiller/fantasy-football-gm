@@ -7,6 +7,66 @@ export const SOURCES = {
   sleeper_stats: { name: 'Sleeper weekly stats (unofficial, undocumented endpoint)', url: 'https://sleeper.com' },
   sleeper_sched: { name: 'Sleeper NFL schedule (unofficial, undocumented endpoint)', url: 'https://sleeper.com' },
   espn_scoreboard: { name: 'ESPN public scoreboard (unofficial, undocumented endpoint)', url: 'https://www.espn.com/nfl/scoreboard' },
+  espn_odds: { name: 'Betting lines via ESPN scoreboard (DraftKings; unofficial)', url: 'https://www.espn.com/nfl/lines' },
+  espn_news: { name: 'ESPN NFL news headlines (unofficial, undocumented endpoint)', url: 'https://www.espn.com/nfl/' },
+  open_meteo: { name: 'Open-Meteo weather forecast (free, open data)', url: 'https://open-meteo.com/' },
+  nflverse_injuries: { name: 'Official NFL injury and practice reports via nflverse (CC-BY 4.0)', url: 'https://github.com/nflverse/nflverse-data' },
+  ffopportunity: { name: 'Expected fantasy points: ffopportunity model via ffverse (CC-BY 4.0)', url: 'https://github.com/ffverse/ffopportunity' },
+  dp_ids: { name: 'Player ID map: DynastyProcess (CC-BY 4.0)', url: 'https://github.com/dynastyprocess/data' },
+  fantasycalc: { name: 'FantasyCalc trade-market values (unofficial API)', url: 'https://www.fantasycalc.com/' },
+};
+
+/** GET text (CSV) with the same retry/backoff as fetchJson. */
+export async function fetchText(url, { retries = 2, timeoutMs = 30000 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, redirect: 'follow', headers: { 'user-agent': 'fantasy-football-gm/1.0 (personal advisory app)' } });
+      clearTimeout(timer);
+      if (res.ok) return await res.text();
+      lastErr = new FetchError(url, res.status);
+      if (res.status !== 429 && res.status < 500) throw lastErr;
+    } catch (e) {
+      clearTimeout(timer); lastErr = e;
+      if (e instanceof FetchError && e.status && e.status !== 429 && e.status < 500) throw e;
+    }
+    if (attempt < retries) await sleep(400 * 2 ** attempt);
+  }
+  throw lastErr;
+}
+
+/** Minimal RFC-4180 CSV parser -> array of objects keyed by header. Handles quotes and "NA". */
+export function parseCsv(text) {
+  const rows = []; let row = [], field = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(field); field = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  const [head, ...body] = rows;
+  return body.map(r => Object.fromEntries(head.map((h, i) => [h, r[i] === undefined || r[i] === 'NA' ? '' : r[i]])));
+}
+
+export const extraFeeds = {
+  news: () => fetchJson('https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=50', { retries: 2 }),
+  injuries: season => fetchText(`https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_${season}.csv`),
+  expectedPoints: season => fetchText(`https://github.com/ffverse/ffopportunity/releases/download/latest-data/ep_weekly_${season}.csv`),
+  idMap: () => fetchText('https://github.com/dynastyprocess/data/raw/master/files/db_playerids.csv'),
+  fantasyCalc: ({ dynasty, qbs, teams, ppr }) => fetchJson(`https://api.fantasycalc.com/values/current?isDynasty=${dynasty}&numQbs=${qbs}&numTeams=${teams}&ppr=${ppr}`, { retries: 2 }),
+  geocode: (city, state) => fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=5&countryCode=US`, { retries: 1 }),
+  forecast: (lats, lons) => fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&temperature_unit=fahrenheit&forecast_days=7&timezone=GMT`, { retries: 1 }),
 };
 
 const SLEEPER = 'https://api.sleeper.app/v1';
@@ -108,10 +168,33 @@ export async function espnWeek(season, week, seasonType = 2) {
   for (const ev of data?.events || []) {
     const comp = ev.competitions?.[0];
     const teams = (comp?.competitors || []).map(c => ({ team: normTeam(c.team?.abbreviation), home: c.homeAway === 'home', score: c.score }));
+    const home = teams.find(t => t.home)?.team, away = teams.find(t => !t.home)?.team;
     games.push({
       id: ev.id, kickoff: ev.date, state: ev.status?.type?.state || 'pre', detail: ev.status?.type?.shortDetail || '',
-      home: teams.find(t => t.home)?.team, away: teams.find(t => !t.home)?.team,
+      home, away,
+      // Betting line (ESPN shows it only before and during a game) and venue, for game context.
+      odds: parseOdds(comp?.odds?.[0], home, away),
+      indoor: comp?.venue?.indoor ?? null,
+      venue: comp?.venue ? { name: comp.venue.fullName || null, city: comp.venue.address?.city || null, state: comp.venue.address?.state || null } : null,
     });
   }
   return games;
+}
+
+/** "CIN -6" + over/under 54.5 -> favorite, spread and each team's implied points. */
+export function parseOdds(o, home, away) {
+  if (!o || (o.details == null && o.overUnder == null)) return null;
+  const total = Number.isFinite(+o.overUnder) && o.overUnder !== '' ? +o.overUnder : null;
+  let fav = null, spread = null;
+  const m = String(o.details || '').match(/^([A-Z]{2,3})\s*([-+]?\d+(?:\.\d+)?)$/);
+  if (m) { fav = normTeam(m[1]); spread = Math.abs(+m[2]); }
+  else if (/^(EVEN|PK|PICK)/i.test(String(o.details || ''))) spread = 0;
+  const implied = {};
+  if (total != null && spread != null) {
+    const favPts = (total + spread) / 2, dogPts = (total - spread) / 2;
+    const other = fav === home ? away : home;
+    if (fav) { implied[fav] = Math.round(favPts * 10) / 10; implied[other] = Math.round(dogPts * 10) / 10; }
+    else { implied[home] = implied[away] = Math.round((total / 2) * 10) / 10; }
+  }
+  return { fav, spread, total, implied, provider: o.provider?.name || null };
 }

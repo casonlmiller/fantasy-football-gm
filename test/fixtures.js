@@ -76,7 +76,42 @@ export const LOCKED_TEAMS = [thursdayGame.home, thursdayGame.away];
 export function espnScoreboard() {
   return { events: weekGames(WEEK).map((g, i) => ({ id: `e${i}`, date: new Date(Date.now() + (i === 0 ? -3600e3 : net.kickoffHours * 3600e3 + i * 600e3)).toISOString(),
     status: { type: { state: i === 0 ? 'in' : 'pre', shortDetail: i === 0 ? '2nd Qtr' : 'Sun 1:00 PM' } },
-    competitions: [{ competitors: [{ homeAway: 'home', team: { abbreviation: g.home === 'WAS' ? 'WSH' : g.home }, score: '7' }, { homeAway: 'away', team: { abbreviation: g.away === 'WAS' ? 'WSH' : g.away }, score: '3' }] }] })) };
+    competitions: [{ competitors: [{ homeAway: 'home', team: { abbreviation: g.home === 'WAS' ? 'WSH' : g.home }, score: '7' }, { homeAway: 'away', team: { abbreviation: g.away === 'WAS' ? 'WSH' : g.away }, score: '3' }],
+      // Real ESPN shape: line as "TEAM -3.5" + overUnder; KC's game is a shootout. Odd-numbered games are outdoors.
+      odds: i === 0 ? [] : [{ details: `${g.home === 'WAS' ? 'WSH' : g.home} -3.5`, overUnder: [g.home, g.away].includes('KC') ? 56 : 44, provider: { name: 'DraftKings' } }],
+      venue: { fullName: `${g.home} Stadium`, indoor: i % 2 === 0, address: { city: 'Testville', state: 'MO', country: 'USA' } } }] })) };
+}
+
+// ---------- Extra sources (ESPN news, nflverse CSVs, FantasyCalc, Open-Meteo) ----------
+const gsis = pid => `00-${pid}`;
+function extraFeed(u) {
+  const p = u.pathname;
+  if (u.host === 'site.api.espn.com' && p.endsWith('/nfl/news')) {
+    return { articles: [{ headline: `${players[MY.qb].full_name} limited by ankle soreness`, description: 'Expected to play.', published: new Date(Date.now() - 3600e3).toISOString(), links: { web: { href: 'https://www.espn.com/nfl/story/_/id/1' } }, categories: [{ type: 'athlete', athleteId: Number(players[MY.qb].espn_id) }] }] };
+  }
+  if (u.host === 'geocoding-api.open-meteo.com') return { results: [{ latitude: 39.05, longitude: -94.48, admin1: 'Missouri' }] };
+  if (u.host === 'api.open-meteo.com') {
+    const n = u.searchParams.get('latitude').split(',').length;
+    const start = new Date(); start.setUTCMinutes(0, 0, 0);
+    const time = Array.from({ length: 168 }, (_, h) => new Date(start.getTime() + h * 3600e3).toISOString().slice(0, 13) + ':00');
+    const one = { hourly: { time, wind_speed_10m: time.map(() => 22), wind_gusts_10m: time.map(() => 31), precipitation_probability: time.map(() => 20), temperature_2m: time.map(() => 38) } };
+    return n > 1 ? Array.from({ length: n }, () => one) : one;
+  }
+  if (u.host === 'github.com' && p.endsWith('db_playerids.csv')) {
+    return 'gsis_id,sleeper_id,name\n' + Object.keys(players).filter(id => /^\d+$/.test(id)).map(id => `${gsis(id)},${id},"${players[id].full_name}"`).join('\n') + '\n';
+  }
+  if (u.host === 'github.com' && /injuries_\d+\.csv$/.test(p)) {
+    const row = (pid, status, practice) => `${SEASON},REG,REG,${players[pid].team},${WEEK},${gsis(pid)},${players[pid].position},"${players[pid].full_name}",x,y,Hamstring,,${status},Hamstring,,${practice}`;
+    return 'season,season_type,game_type,team,week,gsis_id,position,full_name,first_name,last_name,report_primary_injury,report_secondary_injury,report_status,practice_primary_injury,practice_secondary_injury,practice_status\n'
+      + [row(MY.wr2, 'Questionable', 'Did Not Participate In Practice'), row(MY.te, 'Questionable', 'Full Participation in Practice')].join('\n') + '\n';
+  }
+  if (u.host === 'github.com' && /ep_weekly_\d+\.csv$/.test(p)) {
+    const lines = [];
+    for (let w = WEEK - 4; w < WEEK; w++) lines.push(`${SEASON},${w},${gsis(MY.benchRb)},RB,12.0,6.0`);
+    return 'season,week,player_id,position,total_fantasy_points_exp,total_fantasy_points\n' + lines.join('\n') + '\n';
+  }
+  if (u.host === 'api.fantasycalc.com') return ranked.map((id, i) => ({ player: { sleeperId: id, name: players[id].full_name, position: players[id].position }, value: 10000 - i * 10, overallRank: i + 1, positionRank: 1, trend30Day: 0 }));
+  return null;
 }
 
 // ---------- Leagues ----------
@@ -134,7 +169,9 @@ function makeLeague(id, name, scoring, positions, type, waiverType, myRosterId, 
         // Current week: players in the game that already kicked off have live points.
         if (w === WEEK) for (const pid of r.players) if (LOCKED_TEAMS.includes(players[pid].team)) pp[pid] = 11.5;
         const pts = w < WEEK ? Math.round(Object.values(pp).sort((x, y) => y - x).slice(0, slots.length).reduce((x, y) => x + y, 0) * 100) / 100 : (w === WEEK ? 21.4 : 0);
-        matchups[w].push({ roster_id: rid, matchup_id: mi + 1, points: pts, starters: w === WEEK || w < WEEK ? r.starters : [], players: r.players, players_points: pp });
+        const st = w <= WEEK ? r.starters : [];
+        // Sleeper sends each starter's points in starters_points (0 for a starter who did not score).
+        matchups[w].push({ roster_id: rid, matchup_id: mi + 1, points: pts, starters: st, starters_points: st.map(pid => pp[pid] ?? 0), players: r.players, players_points: pp });
       }
     });
     if (w < WEEK) pairs(w).forEach(([a, b]) => {
@@ -145,7 +182,7 @@ function makeLeague(id, name, scoring, positions, type, waiverType, myRosterId, 
     });
   }
   const league = { league_id: id, name, season: SEASON, sport: 'nfl', status: 'in_season', season_type: 'regular', total_rosters: 12, scoring_settings: scoring, roster_positions: positions,
-    settings: { type, waiver_type: waiverType, waiver_budget: 100, waiver_day_of_week: 2, playoff_week_start: 15, playoff_teams: 6, trade_deadline: 13, start_week: 1, leg: WEEK } };
+    settings: { type, waiver_type: waiverType, waiver_budget: 100, waiver_day_of_week: 2, playoff_week_start: 15, playoff_teams: 6, trade_deadline: 13, start_week: 1, leg: WEEK, last_scored_leg: WEEK - 1 } };
   return { league, users, rosters, matchups };
 }
 
@@ -160,6 +197,22 @@ export const MY = {
 const myPicks1 = Object.values(MY);
 export const L1 = makeLeague('L1', 'Sunday Funday PPR', PPR, L1_POS, 0, 2, 3, myPicks1);
 L1.rosters[2].starters = [MY.qb, MY.rb1, MY.rb2, MY.wr1, MY.wr2, MY.te, MY.flex, MY.k, MY.def];
+// Last season of L1 (linked through previous_league_id), finished: three weeks with known ≤0 starters.
+L1.league.previous_league_id = 'L1P';
+const L1P_STARTERS = [MY.qb, MY.rb1, MY.rb2, MY.wr1, MY.wr2, MY.te, MY.flex, MY.k, MY.def];
+const l1pRow = (rid, mid, pts, starters = L1P_STARTERS) => ({ roster_id: rid, matchup_id: mid, points: 100, starters, starters_points: pts, players: starters.filter(p => p !== '0'), players_points: {} });
+export const L1P = {
+  league: { ...L1.league, league_id: 'L1P', season: '2025', status: 'complete', previous_league_id: null, settings: { ...L1.league.settings, last_scored_leg: 3, playoff_week_start: 3 } },
+  users: L1.users, rosters: L1.rosters,
+  matchups: {
+    1: [l1pRow(3, 1, [20, 10, 0, 12, 8, 5, 7, 9, -2]), l1pRow(1, 1, [18, 11, 9, 12, 8, 5, 7, 9, 4])],
+    2: [l1pRow(3, 1, [20, 10, 3, 12, 8, 5, 7, 9, 6]), l1pRow(1, 1, [18, 11, 9, 12, 8, 5, 7, -1.5, 4])],
+    3: [l1pRow(3, 1, [20, 10, 3, 12, 8, 5, 0, 9, 6], [...L1P_STARTERS.slice(0, 6), '0', ...L1P_STARTERS.slice(7)]), l1pRow(1, 1, [18, 11, 9, 12, 8, 5, 7, 9, 4]),
+      // A team with no game that week (eliminated, matchup_id null): its 0s never counted.
+      l1pRow(5, null, [0, 0, 0, 0, 0, 0, 0, 0, 0])],
+    4: [], // never played (season ended at week 3)
+  },
+};
 
 const L2_POS = ['QB', 'RB', 'RB', 'WR', 'WR', 'WR', 'TE', 'FLEX', 'SUPER_FLEX', 'BN', 'BN', 'BN', 'BN', 'BN', 'BN', 'BN', 'BN', 'IR', 'TAXI', 'TAXI'];
 const myPicks2 = [pick('BUF', 'QB', 1), pick('CIN', 'QB', 1), pick('ATL', 'RB', 1), pick('HOU', 'RB', 2), pick('MIN', 'WR', 1), pick('LAR', 'WR', 2), pick('TB', 'WR', 3), pick('DET', 'TE', 1), pick('IND', 'RB', 2), pick('NYG', 'WR', 2), pick('CAR', 'RB', 3), pick('JAX', 'TE', 2), pick('ARI', 'WR', 3), pick('CLE', 'QB', 2), pick('NE', 'RB', 3), pick('LAC', 'WR', 4), pick('GB', 'TE', 2)].filter(Boolean);
@@ -185,6 +238,8 @@ export function installFetch() {
     if (url.startsWith('https://api.resend.com/emails')) { const b = JSON.parse(init.body); net.emails.push(b); return ok({ id: `email_${net.emails.length}` }); }
     const u = new URL(url);
     const p = u.pathname;
+    const extra = extraFeed(u);
+    if (extra != null) return typeof extra === 'string' ? new Response(extra, { status: 200, headers: { 'content-type': 'text/csv' } }) : ok(extra);
     if (u.host === 'api.sleeper.app' && p === '/v1/state/nfl') return ok({ week: WEEK, leg: WEEK, season: SEASON, season_type: 'regular', display_week: WEEK, league_season: SEASON, previous_season: '2025' });
     if (u.host === 'discord.com' && p.startsWith('/api/webhooks/')) { net.discord.push({ url, body: JSON.parse(init.body) }); return new Response(null, { status: 204 }); }
     if (p === '/v1/user/testgm' || p === '/v1/user/U1') return ok(ME);
@@ -193,9 +248,9 @@ export function installFetch() {
     if (p.startsWith('/v1/user/') && p.split('/').length === 4) return new Response('null', { status: 200 });
     if (p === `/v1/user/U1/leagues/nfl/${SEASON}`) return ok([L1.league, L2.league]);
     if (p === `/v1/user/U100/leagues/nfl/${SEASON}`) return ok([L1.league]);
-    const lm = p.match(/^\/v1\/league\/(L1|L2)(\/.*)?$/);
+    const lm = p.match(/^\/v1\/league\/(L1P|L1|L2)(\/.*)?$/);
     if (lm) {
-      const L = lm[1] === 'L1' ? L1 : L2; const rest = lm[2] || '';
+      const L = lm[1] === 'L1' ? L1 : lm[1] === 'L1P' ? L1P : L2; const rest = lm[2] || '';
       if (net.mutate) net.mutate(L);
       if (!rest) return ok(L.league);
       if (rest === '/rosters') return ok(L.rosters);

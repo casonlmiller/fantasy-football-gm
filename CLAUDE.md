@@ -14,7 +14,22 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Cron (`tick`, no user attached) syncs the union of everyone's leagues once (capped at 40 per run, rotating), computes injury transitions once, then runs detection and the briefing per person. Refresh cadence follows the owner's interval settings.
 - Owner-only MCP tools (`admin: true` in `src/tools.js`, hidden from others): `gm_admin_invite`, `gm_admin_users`, `gm_admin_revoke`, `gm_admin_reissue`. `/run/<token>` is owner-only.
 - Notifications per person: in-app always; email to `users.email` (non-owners only when `EMAIL_FROM` is a verified domain, not the `onboarding@resend.dev` sandbox); Discord via `users.discord_webhook`.
-- The artifact declares all 22 tools; re-declare `capabilities` explicitly when adding tools.
+- The artifact declares all 23 tools; re-declare `capabilities` explicitly when adding tools.
+
+## Zero-point starters (added 2026-12-01, `src/zeros.js`, tool `gm_zero_starters`, dashboard tab "Zero Starters")
+- Every starter slot Sleeper scored ≤ 0 in a finalized week, all teams, from matchups `starters` + `starters_points` (verified on the real API). Empty slots ('0') count as 0.
+- Past seasons follow `previous_league_id` (chain cached a day in kv `zs_chain:<league>`); `season: "all"` combines them, grouped by manager (owner id).
+- Finalized = up to `settings.last_scored_leg` (and never the week in progress). Teams with `matchup_id: null` (playoff bye, eliminated) are skipped.
+- Cache kv `zs:<season league id>`: a complete season is fetched once; the current season's newest week is re-read every 6 h until a later week is scored.
+
+## Extra data sources (added 2026-11-22, `src/extras.js`)
+- Betting lines + projected team points from the ESPN scoreboard (`parseOdds` in `src/sources.js`; ESPN drops a line after the game, so the last one seen is kept).
+- Kickoff weather for outdoor games from Open-Meteo (venue city geocoded once, cached as `geo:` kv).
+- Official injury/practice reports from nflverse `injuries_<season>.csv`, joined via the DynastyProcess ID map (gsis -> Sleeper).
+- ESPN news headlines, linked by ESPN athlete id and kept only when the story names the player.
+- Expected fantasy points (ffopportunity, last 4 completed weeks) and snap-share trend (from Sleeper usage).
+- FantasyCalc trade values per league format (dynasty/redraft, QBs, teams, PPR). FantasyCalc lists no draft picks, so picks are still unvalued.
+- All of it is context only: projections and the optimizer are unchanged. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
 
 ## Architecture
 - **Backend:** a Cloudflare Worker (`src/`). D1 for storage. A cron runs every 15 minutes (`tick` decides what is due). Email goes through Resend.
@@ -44,7 +59,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 102 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-tests.js`: 125 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands
