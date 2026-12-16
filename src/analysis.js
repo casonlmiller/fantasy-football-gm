@@ -7,6 +7,7 @@ import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
 import { trackRecord, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
+import { gamePlan, planText } from './gameplan.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -171,7 +172,8 @@ export async function buildContext(env, leagueId, shared) {
       proj_by: projPts === null || bye || out ? null : { sleeper: r1(blend.sleeper), espn: r1(blend.espn) },
       // No projection (Sleeper sometimes publishes an empty stub row, e.g. for a Questionable
       // player): fall back to the recent per-game average rather than treating the player as 0.
-      value: projPts ?? (bye || out ? 0 : (avg ?? 0)),
+      // Doubtful counts as 0: none of the 129 players listed Doubtful since 2024 played (see gameplan.js).
+      value: inj === 'Doubtful' ? 0 : projPts ?? (bye || out ? 0 : (avg ?? 0)),
       value_source: projPts !== null ? 'projection' : (bye || out ? 'none' : (avg != null ? 'recent_avg' : 'none')),
       bye, locked, out,
       kickoff: g?.kickoff || null, opp: g ? `${g.is_home ? 'vs' : '@'} ${g.opp}` : (pr?.opp ? `vs ${pr.opp}` : null), game_state: g?.state || null,
@@ -248,12 +250,12 @@ export function lineupAnalysis(ctx, opponentProjected) {
     if (p.bye) issues.push({ type: 'bye', severity: 'critical', slot, player: pid, text: `${p.name} is on bye` });
     else if (p.out) issues.push({ type: 'out', severity: 'critical', slot, player: pid, text: `${p.name} is ${p.inj || 'not on an NFL roster'}` });
     else {
-      if (RISK_STATUSES.has(p.inj)) issues.push({ type: 'risk', severity: p.inj === 'Doubtful' ? 'important' : 'info', slot, player: pid, text: `${p.name} is ${p.inj}` });
+      if (RISK_STATUSES.has(p.inj)) issues.push({ type: 'risk', severity: p.inj === 'Doubtful' ? 'important' : 'info', slot, player: pid, text: `${p.name} is ${p.inj}${p.inj === 'Doubtful' ? ' (counted as 0: no player listed Doubtful has played since 2024)' : ''}` });
       if (!p.has_proj) issues.push({ type: 'noproj', severity: 'info', slot, player: pid, text: `No projection available for ${p.name}${p.value_source === 'recent_avg' ? ` (using recent average, ${p.avg})` : ''}` });
     }
   });
   // Would each projection source, on its own, also prefer the recommended lineup over the current one?
-  const bySource = (ids, src) => ids.reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p ? p.proj_by?.[src] ?? p.value : 0); }, 0);
+  const bySource = (ids, src) => ids.reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p ? (p.value ? p.proj_by?.[src] ?? p.value : 0) : 0); }, 0);
   const sourceCheck = opt.gain >= 0.05 && ctx.shared.espnFresh ? Object.fromEntries(['sleeper', 'espn'].map(s => [s, r1(bySource(opt.optimal, s) - bySource(opt.current, s))])) : null;
   const margin = opponentProjected != null ? r1(opt.optimal_total - opponentProjected) : null;
   let posture = null;
@@ -275,6 +277,7 @@ export function lineupAnalysis(ctx, opponentProjected) {
     // The lineup must be set before the FIRST kickoff among every player the changes touch.
     act_by: opt.moves.flatMap(m => [m.out, m.in]).filter(Boolean).map(pid => ctx.pinfo(pid)).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort()[0] || null,
     locked: opt.locked, issues,
+    game_plan: gamePlan({ slots: ctx.slots, optimal: opt.optimal, pool: activePool(r), pinfo: ctx.pinfo }),
     variants: {
       safe: { starters: safe.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), floor_total: sumBy(safe.optimal, 'floor'), proj_total: sumBy(safe.optimal, 'proj') },
       upside: { starters: upside.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), ceiling_total: sumBy(upside.optimal, 'ceiling'), proj_total: sumBy(upside.optimal, 'proj') },
@@ -706,7 +709,8 @@ export function leagueActions(ctx, settings) {
       const inOptimal = new Set(lineup.optimal.map(p => p?.id));
       const backup = !repl && is.slot ? lineup.bench.filter(b => b && !inOptimal.has(b.id) && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
         .sort((a, b) => (b.proj ?? b.avg ?? 0) - (a.proj ?? a.avg ?? 0))[0] : null;
-      const fallback = is.type === 'risk'
+      const plan = lineup.game_plan.plans.find(x => x.player.id === is.player);
+      const fallback = plan ? planText(plan) : is.type === 'risk'
         ? `Still your best start; check the status before kickoff${backup ? `; best bench backup: ${backup.name} (${backup.proj ?? '—'} proj)` : ''}`
         : backup ? `Start ${backup.name} (${backup.proj ?? '—'} proj) instead` : 'Find a replacement (no eligible bench option)';
       actions.push({ severity: is.severity, category: is.type === 'risk' ? 'injury' : 'lineup', kind: is.type, player: is.player,

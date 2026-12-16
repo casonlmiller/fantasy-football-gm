@@ -20,7 +20,7 @@ Nothing here is deployed until the owner says so.
 
 **How much it helps.** A little: +0.05 to +0.27 points a week, which is within noise. The bigger practical gains are filling gaps in Sleeper's feed and showing when a call is a toss-up.
 
-**Limits.** Both feeds are unofficial. Past projections were read back afterwards, so they may include late updates. ESPN covers the 450 most-rostered players, refreshes at most hourly, and is ignored once it is over a day old.
+**Limits.** Both feeds are unofficial. Past projections were read back afterwards, and Sleeper clears the projection of a player who ends up not playing (found in round 4). So the points-per-team rows had hindsight about late scratches and are higher than live advice would have scored; the hindsight applies to every column that uses Sleeper. The RMSE and close-call rows only count players who played. ESPN covers the 450 most-rostered players, refreshes at most hourly, and is ignored once it is over a day old.
 
 **Sources.**
 - https://www.r-bloggers.com/2017/03/who-has-the-best-fantasy-football-projections-2017-update/
@@ -56,3 +56,30 @@ QB, K and DEF have their own tables; their two seasons agree less closely, mostl
 **Limits.** Only players who played are counted, so it ignores the risk of a late scratch. Measured in PPR; other scoring was not tested. Pairs share players, so the pair counts overstate how much independent evidence there is. Pairs across groups (QB vs WR in superflex) show nothing, because they were not tested.
 
 **Sources.** Sleeper projections and stats, ESPN projections (both unofficial), DynastyProcess ID map. A web search found no published equivalent; the nearest was an analysis of ESPN's average error: https://deadspin.com/how-accurate-are-espns-fantasy-football-projections-1669439884/
+
+## Round 4: game-day plan for Questionable starters
+
+**Change.**
+- Every Questionable player in the recommended lineup gets a plan on Start/Sit: the best replacement whose game will not have started by his kickoff, the points it would cost, when to check, and a warning if nobody could replace him late. Alerts and the action list use the same plan; before, they could name a backup whose game had already started.
+- If he is officially listed, the plan compares waiting with switching now, using measured play rates.
+- Slot tip: when an early player fills a FLEX and a later one fills a fixed spot, it suggests swapping them.
+- Doubtful players now count as 0 in the lineup. Before, they kept their full projection.
+
+**Evidence.** nflverse injury reports joined to Sleeper stats, 2024 and 2025 (weeks 1-18) and 2026 (weeks 1-14):
+
+| Official status | Played |
+|---|---|
+| Doubtful (all positions) | 0 of 129 |
+| Questionable, RB/WR/TE, did not practice | 52% of 143 |
+| Questionable, RB/WR/TE, limited | 67% of 549 |
+| Questionable, RB/WR/TE, full | 75% of 251 |
+
+Footballguys measured 71% (limited) and 86% (full) for everyone on the practice report, 2017-2023, which is the same pattern in a wider group.
+
+**Limits.** The rates cover all listed RB/WR/TE, not only fantasy starters. QBs and kickers get a plan but no rate. Sleeper's own tag early in the week is not the official report, so no rate is shown until that comes out. Each plan handles one scratch at a time.
+
+**Sources.**
+- https://www.footballguys.com/article/2024-injury-index-chance-to-play-practice-participation
+- FLEX for late games: https://www.thefantasyfootballers.com/articles/fantasy-football-flex-strategies/ and https://flurrysports.org/how-to-use-the-flex-spot-no-flex-on-thursday/
+- Inactives due 90 minutes before kickoff: https://nfl.com/news/new-rule-to-allow-teams-to-replace-late-covid-19-inactives
+- Data: nflverse injuries (CC-BY 4.0), Sleeper weekly stats (unofficial), DynastyProcess ID map (CC-BY 4.0)

@@ -9,6 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, TRACK_RECORD } from '../src/calibration.js';
 
 installFetch();
@@ -257,6 +258,46 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   check('Questionable starter <24h before kickoff alerts as important', qNear.length === 1 && qNear[0].severity === 'important' && qNear[0].category === 'injury', qNear[0]?.title);
   net.kickoffHours = 72; net.projStub.delete(target); net.espnDrop.delete(target); await espnDue(); players[target].injury_status = null;
   await call('gm_refresh', { league_id: 'L2' });
+}
+
+// ---- Game-day plan for Questionable starters ----
+{
+  const at = h => new Date(Date.UTC(2026, 11, 20, 18) + h * 3600e3).toISOString(); // hours from the Sunday 1 pm ET games
+  const P = (id, pos, value, h, extra = {}) => ({ id, name: id, pos: [pos], primary: pos, value, proj: value, kickoff: at(h), locked: false, inj: null, practice: null, ...extra });
+  const q = practice => ({ inj: 'Questionable', practice: { status: 'Questionable', practice } });
+  const run = (players, slots, optimal) => { const m = Object.fromEntries(players.map(p => [p.id, p])); return gamePlan({ slots, optimal, pool: Object.keys(m), pinfo: id => m[id] || null }); };
+
+  // Sunday night starter: the better backup plays early, so only the late one is still usable.
+  let g = run([P('star', 'WR', 15, 7, q('Limited Participation in Practice')), P('early', 'WR', 12, 0), P('late', 'WR', 8, 8)], ['WR'], ['star']);
+  check('plan: backup is the best player whose game has not started', g.plans[0].if_out.start[0].id === 'late' && g.plans[0].if_out.cost === 7);
+  check('plan: waiting beats switching when the odds support it', g.plans[0].verdict === 'hold' && g.plans[0].play_rate.pct === 67 && /start late \(8 proj\)/.test(planText(g.plans[0])), planText(g.plans[0]));
+  check('plan: check time is 90 minutes before kickoff', Date.parse(g.plans[0].player.kickoff) - Date.parse(g.plans[0].check_from) === 90 * 60e3);
+  g = run([P('star', 'WR', 13, 7, q('Did Not Participate In Practice')), P('early', 'WR', 12, 0), P('late', 'WR', 5, 8)], ['WR'], ['star']);
+  check('plan: switches when waiting is worth less on past play rates', g.plans[0].verdict === 'switch' && g.plans[0].switch_to[0].id === 'early' && g.plans[0].switch_gain === 2.8, planText(g.plans[0]));
+  g = run([P('star', 'WR', 13, 7, q('Did Not Participate In Practice')), P('early', 'WR', 12, 0)], ['WR'], ['star']);
+  check('plan: says so when nobody could replace him late', g.plans[0].verdict === 'no_backup' && /No one on your bench/.test(planText(g.plans[0])));
+  g = run([P('star', 'WR', 13, 7, { inj: 'Questionable' }), P('late', 'WR', 5, 8)], ['WR'], ['star']);
+  check('plan: no play rate is claimed before the official report', g.plans[0].play_rate === null && g.plans[0].official === false && g.plans[0].switch_gain === null);
+  check('plan: none for healthy or locked players', run([P('a', 'WR', 9, 0), P('b', 'WR', 5, 0)], ['WR'], ['a']).plans.length === 0 && run([P('a', 'WR', 9, 0, { ...q('Full'), locked: true })], ['WR'], ['a']).plans.length === 0);
+
+  // Thursday player in FLEX: move him to his own position so the FLEX stays open.
+  const pl = { thu: P('thu', 'WR', 12, -64), sun: P('sun', 'WR', 13, 0), mon: P('mon', 'RB', 14, 31), te: P('te', 'TE', 9, 0) };
+  const o = flexibleOrder(['RB', 'WR', 'TE', 'FLEX'], ['mon', 'sun', 'te', 'thu'], id => pl[id]);
+  check('slots: early player leaves the FLEX, same starters, all legal', o.order[1] === 'thu' && o.order[3] === 'sun' && o.swaps.length === 1 && [...o.order].sort().join() === 'mon,sun,te,thu');
+  check('slots: no advice for games close together', flexibleOrder(['WR', 'FLEX'], ['a', 'b'], id => ({ a: P('a', 'WR', 9, 1), b: P('b', 'WR', 9, 0) }[id])).swaps.length === 0);
+  check('slots: locked players are never moved', flexibleOrder(['WR', 'FLEX'], ['a', 'b'], id => ({ a: P('a', 'WR', 9, 20), b: P('b', 'WR', 9, 0, { locked: true }) }[id])).swaps.length === 0);
+}
+{
+  // End to end: a Doubtful starter is worth 0 and gets replaced.
+  const before = (await call('gm_league', { league_id: 'L1' })).lineup;
+  const star = before.optimal.find((p, i) => p && !p.locked && ['RB', 'WR'].includes(p.pos) && before.bench.concat(before.current).some(b => b && b.pos === p.pos && b.id !== p.id && b.proj > 0 && !before.optimal.some(x => x?.id === b.id)));
+  players[star.id].injury_status = 'Doubtful';
+  await call('gm_refresh', { league_id: 'L1' });
+  const lu = (await call('gm_league', { league_id: 'L1' })).lineup;
+  check('Doubtful player is not in the recommended lineup', !lu.optimal.some(p => p?.id === star.id) && Array.isArray(lu.game_plan.plans), star.name);
+  players[star.id].injury_status = null;
+  await env.DB.prepare('DELETE FROM alerts').run();
+  await call('gm_refresh', { league_id: 'L1' });
 }
 
 // ---- Track record of projected edges ----

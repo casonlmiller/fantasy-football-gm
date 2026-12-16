@@ -18,6 +18,7 @@ const group = pos => (['RB', 'WR', 'TE'].includes(pos) ? 'FLEX' : pos);
  */
 export function trackRecord(start, bench) {
   if (!start?.has_proj || !bench?.has_proj || !(start.proj > 0) || !(bench.proj > 0)) return null;
+  if (start.inj === 'Doubtful' || bench.inj === 'Doubtful') return null; // counted as 0, not by projection
   const g = group(start.pos), rows = g === group(bench.pos) ? TRACK_RECORD[g] : null;
   const edge = start.proj - bench.proj;
   if (!rows || edge < 0.05) return null;

@@ -583,7 +583,7 @@ function movesHero(L) {
   }
   return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
     ${flagged.length ? `<div class="stack">${flagged.map(issueRow).join('')}</div>` : ''}
-    ${hasMoves ? movesList(lu) + trackLines(lu) + sourceCheckNote(lu) : ''}
+    ${hasMoves ? movesList(lu) + trackLines(lu) + sourceCheckNote(lu) + planLines(lu) : ''}
     <div class="row">${sleeper}<a class="btn small" href="#start-sit">Compare options</a><span class="small muted">Fantasy GM never changes your lineup; you make the move in Sleeper.</span></div></section>`;
 }
 function briefingSummary() {
@@ -651,6 +651,21 @@ function trackFor(a, b, rec) {
 }
 const trackLine = (t, hi, lo) => (t ? `<div class="small"><span class="tag ${t.pct >= 65 ? 'good' : t.pct < 55 ? 'warn' : ''}">${t.label}</span> <b>${esc(hi.name)}</b> over ${esc(lo.name)}: players projected ${t.to === null ? `${t.from}+` : `${t.from}–${t.to}`} pts higher have scored more <b>${t.pct}%</b> of the time.</div>` : '');
 const trackLines = lu => (lu.changes || []).map(c => trackLine(c.track, c.start, c.bench)).join('');
+// What to do about Questionable starters, and which slots keep late options open.
+function gamePlanPanel(lu) {
+  const g = lu.game_plan;
+  if (!g || (!g.plans.length && !g.slot_swaps.length)) return '';
+  const names = l => l.map(x => `<b>${esc(x.name)}</b> (${fx(x.proj)} proj${x.inj ? `, ${esc(x.inj)}` : ''})`).join(' and ');
+  const tag = { hold: ['good', 'Start, with a backup'], no_backup: ['bad', 'No late backup'], switch: ['warn', 'Safer to switch'] };
+  return panel('Game-day plan', `<div class="stack">${g.plans.map(p => `<div class="item" style="padding:10px 12px"><div class="row" style="justify-content:space-between"><b>${esc(p.player.name)} is Questionable</b><span class="tag ${tag[p.verdict][0]}">${tag[p.verdict][1]}</span></div>
+      <div class="small">${p.play_rate ? `Players listed Questionable (${esc(p.play_rate.basis)}) played <b>${p.play_rate.pct}%</b> of the time (${p.play_rate.n} cases).` : p.official ? '' : 'Not on an official game report yet, so his status may change.'}</div>
+      <div class="small">${p.verdict === 'no_backup' ? 'Nobody on your bench can replace him once the news is out. Consider a free agent who plays at the same time or later.' : p.verdict === 'switch' ? `On those odds, starting ${names(p.switch_to)} now is worth ${fx(p.switch_gain)} more pts than waiting.` : `If he is ruled out, start ${names(p.if_out.start)}: ${fx(p.if_out.cost)} fewer projected pts.`}</div>
+      <div class="small muted">Inactives are due 90 minutes before kickoff: check from <b>${esc(fmtTime(p.check_from))}</b>.</div></div>`).join('')}
+    ${g.slot_swaps.map(s => `<div class="item" style="padding:10px 12px"><b>Slot tip</b><div class="small">Put <b>${esc(s.early.name)}</b> (${esc(fmtTime(s.early.kickoff))}) at ${esc(s.early.to)} and <b>${esc(s.late.name)}</b> (${esc(fmtTime(s.late.kickoff))}) at ${esc(s.late.to)}. Same points, but the flexible slot stays open longer if something changes.</div></div>`).join('')}</div>
+    ${g.plans.length ? `<p class="note">${esc(g.note)}</p>` : ''}`);
+}
+// Home page: the fallback for a recommended starter who is himself Questionable.
+const planLines = lu => (lu.game_plan?.plans || []).filter(p => (lu.changes || []).some(c => c.start.id === p.player.id)).map(p => `<div class="small"><span class="tag warn">Questionable</span> <b>${esc(p.player.name)}</b>: ${p.verdict === 'no_backup' ? 'no one on your bench can replace him if he is ruled out late.' : `if he is ruled out, start ${p.if_out.start.map(x => `<b>${esc(x.name)}</b>`).join(' and ')}.`} Check from ${esc(fmtTime(p.check_from))}.</div>`).join('');
 // Do both projection sources, taken alone, prefer the recommended lineup?
 function sourceCheckNote(lu) {
   const c = lu.source_check;
@@ -673,6 +688,7 @@ function viewStartSit() {
   ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
     ${trackLines(lu)}${sourceCheckNote(lu)}
     <p class="note">Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: ${L.sources.projections_espn?.used ? 'average of Sleeper and ESPN projections' : 'Sleeper projections'} (unofficial), scored with your league settings. ${esc(lu.track_record?.note || '')}</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
+  ${gamePlanPanel(lu)}
   <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
     <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended (${esc(v)})</th><th class="n">Pts / proj</th></tr></thead><tbody>
     ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.game_status ? ` ${gameChip(c)}` : c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(c)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.game_status ? ` ${gameChip(r)}` : r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(r)}</td></tr>`; }).join('')}
