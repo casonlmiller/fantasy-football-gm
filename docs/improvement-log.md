@@ -168,7 +168,7 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 
 **Why.** On 2026-12-15 production had 99 open alerts: 27 of 29 lineup alerts were past their deadline (13 from week 14 alone), and 72 alerts were over a week old. Nothing ever closed them, and every shift in projections created another.
 
-**Evidence.** On a local copy with live data, one refresh took open alerts from 26 to 11. Production will only show its own number after a deploy.
+**Evidence.** On a local copy with live data, one refresh took open alerts from 26 to 11. In production, the first refresh after the deploy took them from 99 to 6.
 
 **Limits.** The 3-point, 7-day and 1.5-value cut-offs are judgements, not tested numbers.
 
@@ -198,4 +198,6 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 - Whether betting lines, weather or snap trends would improve projections was not tested.
 
 ## Deployed
-2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source. Rounds 9-11 are not deployed.
+2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
+
+2026-12-15 (evening CT): rounds 9-11 went live, in the same order. A full refresh succeeded for every source and closed 93 old alerts, leaving 6 open.
