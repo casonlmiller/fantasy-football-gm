@@ -45,7 +45,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
   const rank = { critical: 0, important: 1, info: 2 };
   out.actions.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.gain ?? 0) - (a.gain ?? 0));
   const since = await kvGet(env, ukey(env, 'last_briefing_at'), '1970-01-01T00:00:00Z');
-  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE user_id = ? AND created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(userId(env), since).all();
+  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE user_id = ? AND status != 'expired' AND created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(userId(env), since).all();
   out.digest = (dg.results || []).map(r => ({ ...r, body: JSON.parse(r.body) }));
   const injCrit = out.injuries.filter(i => i.starting && ['Out', 'IR', 'Doubtful', 'Sus', 'PUP'].includes(i.status)).length;
   out.executive_summary = leagues.length

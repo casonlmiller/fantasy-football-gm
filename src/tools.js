@@ -140,7 +140,7 @@ export const TOOLS = [
       const sc = seasonContext(await kvGet(env, 'nfl_state'));
       return zeroStarters(env, id, { season: season || null, meId: env.USER?.sleeper_user?.user_id || null, currentSeason: sc.season, currentWeek: sc.week });
     } },
-  { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
+  { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | expired (closed automatically) | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
     run: async (env, { status = 'all', limit = 60, include_simulated = true } = {}) => {
       const where = ['user_id = ?']; const binds = [userId(env)];
       if (status === 'open') where.push("status IN ('new','read')"); else if (status && status !== 'all') { where.push('status = ?'); binds.push(status); }

@@ -9,6 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
 import { tradeWindow } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
@@ -293,6 +294,52 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const a2 = (await call('gm_alerts')).alerts.filter(a => a.body.player?.id === target && !a.simulated);
   check('status worsening (Doubtful -> Out) alerts again as critical', a1.length >= 1 && a2.length === a1.length + 1 && a2[0].severity === 'critical', `${a1.map(a => a.body.what_changed)} | ${a2[0]?.body.what_changed}`);
   players[target].injury_status = null;
+}
+
+// ---- Alerts stay current ----
+{
+  const rows = async where => (await env.DB.prepare(`SELECT * FROM alerts WHERE simulated = 0 AND ${where} ORDER BY created_at`).all()).results;
+  const refresh = () => call('gm_refresh', { league_id: 'L2' });
+  await refresh();
+  const target = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
+  await env.DB.prepare('DELETE FROM alerts').run();
+  players[target].injury_status = 'Out'; await refresh();
+  const mine = async () => (await rows(`dedupe_key LIKE 'starter:L2:%:${target}'`));
+  const open1 = await mine();
+  players[target].injury_status = null; await refresh();
+  const closed = await mine();
+  check('alerts: closed automatically once the problem is fixed', open1.length === 1 && open1[0].status === 'new' && closed.length === 1 && closed[0].status === 'expired');
+  players[target].injury_status = 'Out'; await refresh();
+  const back = await mine();
+  check('alerts: the same problem coming back reopens the alert', back.length === 1 && back[0].status === 'new');
+  await env.DB.prepare('UPDATE alerts SET status = ? WHERE id = ?').bind('dismissed', back[0].id).run(); await refresh();
+  check('alerts: one you dismissed stays dismissed', (await mine())[0].status === 'dismissed');
+  players[target].injury_status = null; await refresh();
+
+  const lineup = (gain, fp) => ({ dedupe_key: 'lineup:L2:99', fingerprint: fp, severity: 'important', category: 'lineup', league_id: 'L2', league_name: 'x', title: `Lineup can gain +${gain}`, body: { gain, what_changed: '', why: '', action: fp } });
+  const key = "dedupe_key = 'lineup:L2:99'";
+  const n1 = await upsertAlert(env, lineup(4, 'a')), n2 = await upsertAlert(env, lineup(4.6, 'b')), n3 = await upsertAlert(env, lineup(3.2, 'c'));
+  let l = await rows(key);
+  check('lineup alert: small shifts update it in place without a new one', n1 && !n2 && !n3 && l.length === 1 && l[0].title.endsWith('3.2') && JSON.parse(l[0].body).action === 'c');
+  const n4 = await upsertAlert(env, lineup(7.1, 'd'));
+  l = await rows(key);
+  check('lineup alert: a gain 3+ points bigger alerts again and replaces the old one', n4 && l.length === 2 && l.filter(x => x.status === 'new').length === 1 && l.find(x => x.status === 'new').title.endsWith('7.1'));
+  await env.DB.prepare(`UPDATE alerts SET status = 'completed' WHERE ${key} AND status = 'new'`).run();
+  check('lineup alert: after you mark it done, a new suggestion is a new alert', !!(await upsertAlert(env, lineup(3.5, 'e'))));
+  await refresh();
+  check('lineup alert: an old week is closed', (await rows(key)).every(x => x.status !== 'new'));
+
+  // News that nothing else closes: old, taken, or recovered.
+  const put = (dedupe_key, days, playerId) => upsertAlert(env, { dedupe_key, fingerprint: 'x', severity: 'important', category: 'waiver', league_id: 'L2', league_name: 'x', title: dedupe_key, body: { player: { id: playerId } } })
+    .then(a => env.DB.prepare('UPDATE alerts SET created_at = ? WHERE id = ?').bind(new Date(Date.now() - days * 864e5).toISOString(), a.id).run());
+  const owned = L2.rosters[0].players[0], free = Object.keys(players).find(id => players[id].position === 'WR' && players[id].team && !players[id].injury_status && !L2.rosters.some(r => r.players.includes(id)));
+  await put(`dropped:L2:${owned}`, 1, owned); await put(`dropped:L2:${free}`, 1, free); await put('dropped:L2:old', 8, free); await put(`opp:L2:${free}`, 1, owned); await put('tx:1', 4); await put('tx:2', 1); await put('dropped:GONE:1', 1, free);
+  await env.DB.prepare("UPDATE alerts SET league_id = 'GONE' WHERE dedupe_key = 'dropped:GONE:1'").run();
+  await refresh();
+  const st = Object.fromEntries((await rows("title LIKE 'dropped:%' OR title LIKE 'opp:%' OR title LIKE 'tx:%'")).map(x => [x.title, x.status]));
+  check('alerts: taken, old and recovered news closes, current news stays', st[`dropped:L2:${owned}`] === 'expired' && st[`dropped:L2:${free}`] === 'new' && st['dropped:L2:old'] === 'expired' && st[`opp:L2:${free}`] === 'expired' && st['tx:1'] === 'expired' && st['tx:2'] === 'new' && st['dropped:GONE:1'] === 'expired', JSON.stringify(st));
+  check('alerts: closed ones stay in the history', (await call('gm_alerts', { status: 'expired' })).alerts.length >= 5 && (await call('gm_alerts', { status: 'open' })).alerts.every(a => a.status !== 'expired'));
+  await env.DB.prepare('DELETE FROM alerts').run();
 }
 
 // ---- Real-data regressions: empty projection stub + Questionable near kickoff ----
