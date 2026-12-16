@@ -228,10 +228,9 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 **Sources.** nflverse games table (closing lines, https://github.com/nflverse/nfldata), Open-Meteo weather archive (https://open-meteo.com/), ESPN scoreboard (kickoffs and venues, unofficial), ffopportunity expected points (CC-BY 4.0), and the round 3 data. Read 2026-12-15.
 
 
-## Not deployed yet
-Round 12.
-
 ## Deployed
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 
 2026-12-15 (evening CT): rounds 9-11 went live, in the same order. A full refresh succeeded for every source and closed 93 old alerts, leaving 6 open.
+
+2026-12-16 (morning CT): round 12 went live, dashboard first, then the Worker. A refresh succeeded for every source, and the live advice showed the corrected pairs and flags.
