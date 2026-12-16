@@ -9,7 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
-import { finalWeek, planSummary } from '../src/weekplan.js';
+import { finalWeek, planSummary, choosePickup } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
 import { tradeWindow, positionalStrength } from '../src/analysis.js';
@@ -315,6 +315,12 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
 
 // ---- Weeks ahead and the combined weekly plan ----
 {
+  // Real CFFL case, 2026-12-16: Questionable Monday-night QB with a better week 17 vs a healthy QB projected higher now.
+  const risky = { id: 'risky', week: 1.5, score: 2.8, healthy: false, stranded: true }, safe = { id: 'safe', week: 2.5, score: 2.6, healthy: true, stranded: false }, less = { ...safe, id: 'less', week: 1, score: 1.2 };
+  check('pickup: a Questionable player nobody can cover gives way to a healthy one who gains as much', choosePickup([risky, safe]).id === 'safe' && choosePickup([safe, risky]).id === 'safe');
+  check('pickup: he is still picked when no healthy player gains as much, or when he has a backup', choosePickup([risky, less]).id === 'risky' && choosePickup([risky]).id === 'risky' && choosePickup([{ ...risky, stranded: false }, safe]).id === 'risky' && choosePickup([]) === null);
+  const one = new Set(['QB']), later = { id: 'later', pos: 'QB', week: 0.2, score: 2.75, healthy: true }, now = { id: 'now', pos: 'QB', week: 2.5, score: 2.5, healthy: true };
+  check('pickup: at a one-starter position, help now beats a similar player who mostly helps later', choosePickup([later, now], one).id === 'now' && choosePickup([{ ...later, score: 6 }, now], one).id === 'later' && choosePickup([later], one).id === 'later' && choosePickup([later, now]).id === 'later');
   check('final week: 6 teams from week 15 and 4 teams from week 16 both end in week 17; unknown formats are not guessed', finalWeek({ playoff_week_start: 15, playoff_teams: 6 }) === 17 && finalWeek({ playoff_week_start: 16, playoff_teams: 4 }) === 17 && finalWeek({ playoff_week_start: 15, playoff_teams: 6, playoff_round_type: 2 }) === null);
   const again = async () => { await env.DB.prepare("UPDATE kv SET updated_at = '2026-01-01T00:00:00Z' WHERE k IN ('proj:2026:13','proj:2026:14')").run(); await call('gm_refresh', { league_id: 'L1' }); return call('gm_league', { league_id: 'L1' }); };
   const d = await again(), rostered = new Set(L1.rosters.flatMap(r => r.players));
@@ -341,6 +347,8 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const starts = new Set(plan.lineup.moves.filter(m => m.in).map(m => m.in.id)), mineNow = new Set(meL1.players);
   check('plan: pickups and lineup add up in one total', Math.abs(plan.gain - (plan.total - plan.current_total)) < 0.11 && plan.pickups.every(p => !mineNow.has(p.add.id) && !rostered.has(p.add.id) || p.add.id === star) && plan.total >= f.lineup.optimal_total, JSON.stringify(plan.pickups.map(p => [p.add.name, p.drop?.name, p.week_gain])));
   const dropped = plan.pickups.map(p => p.drop?.id).filter(Boolean), aheadStarts = f.ahead.players.filter(p => p.weeks.some(w => w.starts)).map(p => p.id);
+  const addedPos = [d, e, e2, f].map(x => x.plan.pickups.map(p => p.add.pos).filter(p => ['QB', 'K', 'DEF'].includes(p)));
+  check('plan: at most one new QB, K and DEF', f.lineup.raw_slots.filter(s => s === 'QB' || s === 'SUPER_FLEX').length !== 1 || addedPos.every(a => new Set(a).size === a.length), JSON.stringify(addedPos));
   check('plan: never drops a starter, a coming-week starter or a game-day backup', dropped.every(id => mineNow.has(id) && !starts.has(id) && !aheadStarts.includes(id) && !plan.lineup.game_plan.plans.some(g => g.if_out.start.some(x => x.id === id))));
   check('plan: drops and the waivers page agree', !plan.pickups[0]?.drop || f.waivers.candidates.find(c => c.player.id === plan.pickups[0].add.id)?.drop?.id === plan.pickups[0].drop.id);
   check('plan: says what to do if the pickup falls through', !plan.pickups.length || Math.abs(plan.without_pickups.total - f.lineup.optimal_total) < 0.11);

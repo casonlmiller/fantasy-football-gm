@@ -164,29 +164,51 @@ export function lookAhead(ctx, planned = []) {
 }
 
 /**
+ * The best pickup among those worth a move: highest score, with two exceptions.
+ * - A Questionable player who would start with nobody able to replace him late (`stranded`) gives way to any healthy
+ *   pickup that gains as much this week.
+ * - At a position with a single slot (`single`), someone who mainly helps later gives way to someone who helps now,
+ *   unless his score is clearly higher: only one of them can start, and the later move can wait a week.
+ * options: [{ pos, week, score, healthy, stranded }]
+ */
+export function choosePickup(options, single = new Set()) {
+  const left = options.filter(o => !(o.stranded && options.some(h => h.healthy && h.week >= o.week - 0.05)));
+  const canWait = o => single.has(o.pos) && o.week < MIN_WEEK_GAIN && left.some(h => h.pos === o.pos && h.week >= MIN_WEEK_GAIN && o.score - h.score < MIN_WEEK_GAIN);
+  return left.filter(o => !canWait(o)).reduce((best, o) => (!best || o.score > best.score ? o : best), null);
+}
+
+/** Positions where only one player can start: the plan adds at most one of each. */
+const singleSlots = slots => new Set(['QB', 'K', 'DEF'].filter(pos => slots.filter(s => s === pos || (pos === 'QB' && s === 'SUPER_FLEX')).length === 1));
+
+/**
  * One plan for the week: pickups (each with the safest drop), then the lineup to set, then who to check.
- * Pickups are chosen one at a time by this week's gain plus half of the coming weeks' gain.
+ * Pickups are chosen one at a time by this week's gain plus half of the coming weeks' gain (see choosePickup).
  */
 export function weeklyPlan(ctx) {
   const r = ctx.myRoster;
   if (!r || !ctx.week || ctx.playoffs?.plays === false) return null;
   const weeks = comingWeeks(ctx), base = lineupFor(ctx, r, 'value');
   let pool = activePool(r), lineup = base;
-  const pickups = [], limit = rosterLimit(ctx.league), added = [], movedToIr = new Set();
+  const pickups = [], limit = rosterLimit(ctx.league), added = [], movedToIr = new Set(), single = singleSlots(ctx.slots);
   const alive = ctx.playoffs?.title_hopes !== false;
   if (alive) while (pickups.length < MAX_PICKUPS) {
     const ahead = weeks.map(w => aheadLineup(ctx, pool, w.week).optimal_total);
-    let best = null;
+    const options = [];
     for (const pid of freeAgents(ctx, weeks).ids) {
       const p = ctx.pinfo(pid);
       if (pool.includes(pid) || p.locked || p.out || p.inj === 'Doubtful') continue;
+      if (single.has(p.primary) && pickups.some(x => x.add.pos === p.primary)) continue;
       const l = lineupFor(ctx, r, 'value', [...pool, pid]), week = l.optimal_total - lineup.optimal_total;
       const later = weeks.map((w, k) => aheadLineup(ctx, [...pool, pid], w.week).optimal_total - ahead[k]);
       // Kicker gaps hold up too poorly to spend a move on unless there is no kicker at all.
       if (p.primary === 'K' && Math.max(week, ...later) < 4) continue;
       const score = week + FUTURE_WEIGHT * sum(later);
-      if ((week >= MIN_WEEK_GAIN || score >= MIN_TOTAL_GAIN) && (!best || score > best.score)) best = { pid, l, week, later, score };
+      if (week < MIN_WEEK_GAIN && score < MIN_TOTAL_GAIN) continue;
+      const stranded = p.inj === 'Questionable' && l.optimal.includes(pid)
+        && gamePlan({ slots: ctx.slots, optimal: l.optimal, pool: [...pool, pid], pinfo: ctx.pinfo }).plans.some(x => x.player.id === pid && x.verdict === 'no_backup');
+      options.push({ pid, pos: p.primary, l, week, later, score, healthy: !p.inj, stranded });
     }
+    const best = choosePickup(options, single);
     if (!best) break;
     const next = [...pool, best.pid];
     const ir = next.length > limit && !movedToIr.size ? irCandidate(ctx, pool, best.l.optimal) : null;

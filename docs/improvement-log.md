@@ -228,6 +228,18 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 **Sources.** nflverse games table (closing lines, https://github.com/nflverse/nfldata), Open-Meteo weather archive (https://open-meteo.com/), ESPN scoreboard (kickoffs and venues, unofficial), ffopportunity expected points (CC-BY 4.0), and the round 3 data. Read 2026-12-15.
 
 
+## Round 13: safer pickups in the weekly plan
+
+**Change.**
+- A Questionable pickup who would start this week, and whom nobody on the bench could replace late, gives way to any healthy pickup that gains at least as much this week.
+- The plan adds at most one quarterback, kicker and defense when only one can start. Between two, the one who helps this week wins unless the other scores at least 1.5 higher overall.
+
+**Why.** On 2026-12-16 the CFFL plan was to add Patrick Mahomes (Questionable, Monday night, no backup, +1.5) over a healthy Jayden Daniels (+2.5), because Mahomes has a better week 17 matchup. With only the first rule in place, the plan added two quarterbacks (Trevor Lawrence for later weeks, then Daniels).
+
+**Checked.** With that day's rosters the plan is now one move: add Daniels, drop Jordyn Tyson, start Daniels over C.J. Stroud (+2.5).
+
+**Limits.** Both rules are judgements, not backtested. The risk that a Questionable pickup sits is still not subtracted from his projected gain; he only loses to a healthy player who gains as much.
+
 ## Deployed
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 
