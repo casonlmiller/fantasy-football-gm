@@ -165,3 +165,6 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 ## Not done
 - Alert volume: on 2026-12-15 production had 8 critical and 83 important alerts open.
 - Whether betting lines, weather or snap trends would improve projections was not tested.
+
+## Deployed
+2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.

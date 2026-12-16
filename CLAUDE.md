@@ -30,7 +30,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Gotcha for backtests: Sleeper clears past projections of players who did not play, so never use its history to judge scratch risk.
 - `ros` (waivers, trades, position strength) is `outlook()` in `src/calibration.js`: the current projection, with QB/K/DEF gaps shrunk; players without a projection use a shrunk recent average.
 - `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
-- **Deploy order for this branch:** republish the dashboard before the Worker. The old page reads `lineup.variants`, which the new Worker no longer sends.
+- Deployed 2026-12-15 (dashboard version `1797383914-5c8e`, then Worker `d5734528`). To roll back, go in reverse: Worker first, then dashboard, because the old page needs `lineup.variants`, which only the old Worker sends.
 - `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
 - `src/playoffs.js` (`ctx.playoffs`): status and opponent from Sleeper's winners/losers brackets once the last regular-season week is scored. Never take a playoff opponent from the weekly matchups alone: early in the week they can still hold the old pairing. `plays: false` means the lineup does not count this week.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
