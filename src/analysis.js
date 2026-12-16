@@ -6,6 +6,7 @@ import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
+import { weeklyPlan, lookAhead, dropOrder } from './weekplan.js';
 import { playoffStatus, lastWeekStakes, stakesText } from './playoffs.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
 import { gamePlan, planText } from './gameplan.js';
@@ -52,10 +53,17 @@ export async function loadShared(env) {
     practice: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`practice:${sc.season}:${sc.week}`).first(),
     xfp: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`xfp:${sc.season}`).first(),
   };
+  // Projections already published for the next two weeks (look-ahead and roster moves only).
+  const ahead = {};
+  if (sc.mode === 'regular' && sc.week) for (const w of [sc.week + 1, sc.week + 2]) {
+    if (w > 18) continue;
+    const [p, e, m] = await Promise.all([blobGet(env, `proj:${sc.season}:${w}`, null), blobGet(env, `proj_espn:${sc.season}:${w}`, null), env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj:${sc.season}:${w}`).first()]);
+    if (p && minutesSince(m?.updated_at) < 48 * 60) ahead[w] = { proj: p, espn: e || {}, updated_at: m.updated_at };
+  }
   // A second source that stopped updating is worse than none: ignore it after a day.
   const espnFresh = !!meta.espnProj && minutesSince(meta.espnProj.updated_at) < 24 * 60;
   return { state, sc, settings, players, me, proj: proj || {}, espnProj: (espnFresh && espnProj) || {}, espnFresh, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
-    wx: wx || {}, news: news || {}, practice: practice || {}, xfp: xfp || {}, meta };
+    wx: wx || {}, news: news || {}, practice: practice || {}, xfp: xfp || {}, ahead, meta };
 }
 
 export async function buildContext(env, leagueId, shared) {
@@ -205,7 +213,7 @@ export async function buildContext(env, leagueId, shared) {
   };
 }
 
-const activePool = r => (r?.players || []).filter(pid => !(r.reserve || []).includes(pid) && !(r.taxi || []).includes(pid));
+export const activePool = r => (r?.players || []).filter(pid => !(r.reserve || []).includes(pid) && !(r.taxi || []).includes(pid));
 export const rosterLimit = league => (league.roster_positions || []).filter(p => p !== 'IR' && p !== 'TAXI').length;
 
 export function lineupFor(ctx, roster, valueKey = 'value', poolOverride) {
@@ -333,8 +341,8 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
   const baseW = ctx.week ? lineupFor(ctx, r, 'value').optimal_total : 0;
   const baseR = lineupFor(ctx, r, 'ros').optimal_total;
   const optimalNow = new Set(ctx.week ? lineupFor(ctx, r, 'value').optimal : []);
-  const droppable = pool.filter(pid => !optimalNow.has(pid))
-    .map(pid => ctx.pinfo(pid)).filter(Boolean).sort((a, b) => (a.ros ?? 0) - (b.ros ?? 0)).slice(0, 4);
+  const droppable = (ctx.week ? dropOrder(ctx, pool, [...optimalNow])
+    : pool.map(pid => ctx.pinfo(pid)).filter(Boolean).sort((a, b) => (a.ros ?? 0) - (b.ros ?? 0))).slice(0, 4);
   const injuredStarterPos = new Set(lineupAnalysis(ctx)?.issues.filter(i => ['out', 'bye', 'empty'].includes(i.type)).map(i => ctx.pinfo(i.player)?.primary || i.slot) || []);
 
   const fa = [];
@@ -361,7 +369,8 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
       const w = wk ? wk.optimal_total - baseW : 0;
       const ro = lineupFor(ctx, r, 'ros', newPool).optimal_total - baseR;
       const score = 0.6 * ro + 0.4 * w;
-      if (!best || score > best.score) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), score: r1(score), lineup: wk?.optimal };
+      // `droppable` is ordered safest first, so a later option must be clearly better, not a rounding tie.
+      if (!best || score > best.raw + 0.05) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), raw: score, score: r1(score), lineup: wk?.optimal };
     }
     if (!best || best.score <= 0.2) continue;
     const reasons = [];
@@ -691,6 +700,7 @@ export async function leagueDashboard(env, leagueId, shared) {
   const strength = positionalStrength(ctx);
   const strat = strategy(ctx, odds, table, strength);
   const waivers = waiverAnalysis(ctx, { limit: 8 });
+  const plan = weeklyPlan(ctx), ahead = lookAhead(ctx, plan?.pickups || []);
   const fetched = Object.fromEntries(Object.entries(ctx.snaps).filter(([k]) => !k.startsWith('mh:')).map(([k, v]) => [k, v.fetched_at]));
   const picks = (ctx.snaps.picks?.data || []).filter(p => p.owner_id === ctx.myRoster?.roster_id || p.previous_owner_id === ctx.myRoster?.roster_id)
     .map(p => ({ season: p.season, round: p.round, original: ctx.teamName(ctx.rosters.find(r => r.roster_id === p.roster_id)), own: p.owner_id === ctx.myRoster?.roster_id }));
@@ -704,7 +714,7 @@ export async function leagueDashboard(env, leagueId, shared) {
     me: ctx.myRoster ? { roster_id: ctx.myRoster.roster_id, team: ctx.teamName(ctx.myRoster) } : null,
     season: ctx.sc, standings: table.map(t => ({ ...t, playoff_pct: odds.teams?.find(o => o.roster_id === t.roster_id)?.playoff_pct ?? null, proj_wins: odds.teams?.find(o => o.roster_id === t.roster_id)?.proj_wins ?? null,
       strengths: strength.teams[t.roster_id]?.strengths || [], weaknesses: strength.teams[t.roster_id]?.weaknesses || [] })),
-    matchup, lineup, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims, status: ctx.playoffs, stakes: odds.stakes || null },
+    matchup, lineup, plan, ahead, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims, status: ctx.playoffs, stakes: odds.stakes || null },
     strategy: strat, strength: strength.teams[ctx.myRoster?.roster_id] || null,
     transactions: transactionsFeed(ctx), draft_picks: picks, scoring_check: await scoringCheckFull(env, ctx),
     sources: {

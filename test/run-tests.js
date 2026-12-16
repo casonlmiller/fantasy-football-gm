@@ -1,7 +1,7 @@
 // End-to-end tests against the real Worker code with D1 on SQLite and a mocked network.
 import { readFileSync } from 'node:fs';
 import { D1 } from './d1shim.js';
-import { installFetch, net, L1, L1P, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK } from './fixtures.js';
+import { installFetch, net, L1, L1P, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK, schedule } from './fixtures.js';
 import worker, { handleRpc } from '../src/index.js';
 import { SCHEMA } from '../src/schema.js';
 import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
@@ -9,6 +9,8 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { finalWeek, planSummary } from '../src/weekplan.js';
+import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
 import { tradeWindow } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
@@ -293,6 +295,94 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const a2 = (await call('gm_alerts')).alerts.filter(a => a.body.player?.id === target && !a.simulated);
   check('status worsening (Doubtful -> Out) alerts again as critical', a1.length >= 1 && a2.length === a1.length + 1 && a2[0].severity === 'critical', `${a1.map(a => a.body.what_changed)} | ${a2[0]?.body.what_changed}`);
   players[target].injury_status = null;
+}
+
+// ---- Weeks ahead and the combined weekly plan ----
+{
+  check('final week: 6 teams from week 15 and 4 teams from week 16 both end in week 17; unknown formats are not guessed', finalWeek({ playoff_week_start: 15, playoff_teams: 6 }) === 17 && finalWeek({ playoff_week_start: 16, playoff_teams: 4 }) === 17 && finalWeek({ playoff_week_start: 15, playoff_teams: 6, playoff_round_type: 2 }) === null);
+  const again = async () => { await env.DB.prepare("UPDATE kv SET updated_at = '2026-01-01T00:00:00Z' WHERE k IN ('proj:2026:13','proj:2026:14')").run(); await call('gm_refresh', { league_id: 'L1' }); return call('gm_league', { league_id: 'L1' }); };
+  const d = await again(), rostered = new Set(L1.rosters.flatMap(r => r.players));
+  check('weeks ahead: the next two weeks, every starter slot filled', d.ahead.weeks.map(w => w.week).join() === '13,14' && d.ahead.players.length >= d.lineup.slots.length && d.ahead.weeks.every(w => w.total > 50));
+  check('weeks ahead: opponents come from that week\'s schedule', d.ahead.players.every(p => p.weeks.slice(1).every(c => { const g = schedule.find(x => x.week === c.week && [x.home, x.away].includes(p.team)); return c.opp === (g.home === p.team ? `vs ${g.away}` : `@ ${g.home}`); })));
+  const freeDef = Object.keys(players).find(id => players[id].position === 'DEF' && !rostered.has(id)), starQb = d.ahead.players.find(p => p.pos === 'QB').id;
+  net.future = { 13: { [freeDef]: 4, [starQb]: 0.5 } };
+  const e = await again();
+  const def = e.plan.pickups.find(p => p.add.id === freeDef);
+  check('plan: picks up a defense early when its matchup next week is much better', def && def.later[0].gain > 10 && def.later[1].gain < 3 && def.week_gain < 3, JSON.stringify(e.plan.pickups.map(p => [p.add.name, p.week_gain, p.later.map(w => w.gain)])));
+  net.future = { 13: { [freeDef]: 1.6, [starQb]: 0.5 } };
+  const e2 = await again();
+  check('weeks ahead: a smaller edge is listed as an option, not a move to make now', e2.ahead.pickups.some(p => p.id === freeDef && p.weeks[0].gain >= 2) && !e2.plan.pickups.some(p => p.add.id === freeDef), JSON.stringify([e2.ahead.pickups.map(p => [p.name, p.gain]), e2.plan.pickups.map(p => [p.add.name, p.week_gain])]));
+  check('weeks ahead: a tough week is marked for my own player', e.ahead.players.find(p => p.id === starQb)?.weeks.find(w => w.week === 13).tone === 'tough');
+  check('weeks ahead: this week\'s projections are untouched', JSON.stringify(e.lineup.optimal.map(p => p?.proj)) === JSON.stringify(d.lineup.optimal.map(p => p?.proj)));
+
+  // A star nobody owns: the plan must add him, start him and drop someone it does not need.
+  const other = L1.rosters.find(r => r !== L1.rosters[0] && r.owner_id !== 'U1'), keep = { players: [...other.players], starters: [...other.starters] };
+  const meL1 = L1.rosters.find(r => r.owner_id === 'U1');
+  const star = other.players.filter(id => players[id].position === 'WR' && !LOCKED_TEAMS.includes(players[id].team) && !BYE_TEAMS.includes(players[id].team) && !players[id].injury_status).sort((a, b) => players[a].search_rank - players[b].search_rank)[0];
+  net.future = null;
+  other.players = other.players.filter(id => id !== star); other.starters = other.starters.map(id => (id === star ? '0' : id));
+  const f = await again(), plan = f.plan;
+  const starts = new Set(plan.lineup.moves.filter(m => m.in).map(m => m.in.id)), mineNow = new Set(meL1.players);
+  check('plan: pickups and lineup add up in one total', Math.abs(plan.gain - (plan.total - plan.current_total)) < 0.11 && plan.pickups.every(p => !mineNow.has(p.add.id) && !rostered.has(p.add.id) || p.add.id === star) && plan.total >= f.lineup.optimal_total, JSON.stringify(plan.pickups.map(p => [p.add.name, p.drop?.name, p.week_gain])));
+  const dropped = plan.pickups.map(p => p.drop?.id).filter(Boolean), aheadStarts = f.ahead.players.filter(p => p.weeks.some(w => w.starts)).map(p => p.id);
+  check('plan: never drops a starter, a coming-week starter or a game-day backup', dropped.every(id => mineNow.has(id) && !starts.has(id) && !aheadStarts.includes(id) && !plan.lineup.game_plan.plans.some(g => g.if_out.start.some(x => x.id === id))));
+  check('plan: drops and the waivers page agree', !plan.pickups[0]?.drop || f.waivers.candidates.find(c => c.player.id === plan.pickups[0].add.id)?.drop?.id === plan.pickups[0].drop.id);
+  check('plan: says what to do if the pickup falls through', !plan.pickups.length || Math.abs(plan.without_pickups.total - f.lineup.optimal_total) < 0.11);
+  check('plan: one-line version for the briefing', !plan.pickups.length || /^1\) Add .+ projected points in all\./.test(planSummary(plan)));
+  Object.assign(other, keep);
+  await again();
+}
+
+// ---- Alerts stay current ----
+{
+  const rows = async where => (await env.DB.prepare(`SELECT * FROM alerts WHERE simulated = 0 AND ${where} ORDER BY created_at`).all()).results;
+  const refresh = () => call('gm_refresh', { league_id: 'L2' });
+  await refresh();
+  const target = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
+  await env.DB.prepare('DELETE FROM alerts').run();
+  players[target].injury_status = 'Out'; await refresh();
+  const mine = async () => (await rows(`dedupe_key LIKE 'starter:L2:%:${target}'`));
+  const open1 = await mine();
+  players[target].injury_status = null; await refresh();
+  const closed = await mine();
+  check('alerts: closed automatically once the problem is fixed', open1.length === 1 && open1[0].status === 'new' && closed.length === 1 && closed[0].status === 'expired');
+  players[target].injury_status = 'Out'; await refresh();
+  const back = await mine();
+  check('alerts: the same problem coming back reopens the alert', back.length === 1 && back[0].status === 'new');
+  await env.DB.prepare('UPDATE alerts SET status = ? WHERE id = ?').bind('dismissed', back[0].id).run(); await refresh();
+  check('alerts: one you dismissed stays dismissed', (await mine())[0].status === 'dismissed');
+  players[target].injury_status = null; await refresh();
+
+  const lineup = (gain, fp) => ({ dedupe_key: 'lineup:L2:99', fingerprint: fp, severity: 'important', category: 'lineup', league_id: 'L2', league_name: 'x', title: `Lineup can gain +${gain}`, body: { gain, what_changed: '', why: '', action: fp } });
+  const key = "dedupe_key = 'lineup:L2:99'";
+  const n1 = await upsertAlert(env, lineup(4, 'a')), n2 = await upsertAlert(env, lineup(4.6, 'b')), n3 = await upsertAlert(env, lineup(3.2, 'c'));
+  let l = await rows(key);
+  check('lineup alert: small shifts update it in place without a new one', n1 && !n2 && !n3 && l.length === 1 && l[0].title.endsWith('3.2') && JSON.parse(l[0].body).action === 'c');
+  const n4 = await upsertAlert(env, lineup(7.1, 'd'));
+  l = await rows(key);
+  check('lineup alert: a gain 3+ points bigger alerts again and replaces the old one', n4 && l.length === 2 && l.filter(x => x.status === 'new').length === 1 && l.find(x => x.status === 'new').title.endsWith('7.1'));
+  await env.DB.prepare(`UPDATE alerts SET status = 'completed' WHERE ${key} AND status = 'new'`).run();
+  check('lineup alert: after you mark it done, a new suggestion is a new alert', !!(await upsertAlert(env, lineup(3.5, 'e'))));
+  await refresh();
+  check('lineup alert: an old week is closed', (await rows(key)).every(x => x.status !== 'new'));
+
+  // News that nothing else closes: old, taken, or recovered.
+  const put = (dedupe_key, days, playerId) => upsertAlert(env, { dedupe_key, fingerprint: 'x', severity: 'important', category: 'waiver', league_id: 'L2', league_name: 'x', title: dedupe_key, body: { player: { id: playerId } } })
+    .then(a => env.DB.prepare('UPDATE alerts SET created_at = ? WHERE id = ?').bind(new Date(Date.now() - days * 864e5).toISOString(), a.id).run());
+  const owned = L2.rosters[0].players[0], other = L2.rosters[0], before = { players: [...other.players], starters: [...other.starters] };
+  // Another team drops a top receiver: that is a real, useful alert, created by the refresh itself.
+  const free = other.players.filter(id => players[id].position === 'WR' && !players[id].injury_status && !LOCKED_TEAMS.includes(players[id].team) && players[id].team).sort((a, b) => players[a].search_rank - players[b].search_rank)[0];
+  other.players = other.players.filter(id => id !== free); other.starters = other.starters.map(id => (id === free ? '0' : id));
+  await refresh();
+  const useless = Object.keys(players).find(id => players[id].position === 'QB' && players[id].depth_chart_order === 3 && !L2.rosters.some(r => r.players.includes(id)));
+  await put(`dropped:L2:${owned}`, 1, owned); await put('dropped:L2:old', 8, free); await put(`opp:L2:${free}`, 1, owned); await put(`dropped:L2:${useless}`, 1, useless); await put('tx:1', 4); await put('tx:2', 1); await put('dropped:GONE:1', 1, free);
+  await env.DB.prepare("UPDATE alerts SET league_id = 'GONE' WHERE dedupe_key = 'dropped:GONE:1'").run();
+  await refresh();
+  const st = Object.fromEntries((await rows("dedupe_key LIKE 'dropped:%' OR title LIKE 'opp:%' OR title LIKE 'tx:%'")).map(x => [x.dedupe_key, x.status]));
+  check('alerts: taken, old and recovered news closes, current news stays', st[`dropped:L2:${owned}`] === 'expired' && st[`dropped:L2:${free}`] === 'new' && st['dropped:L2:old'] === 'expired' && st[`dropped:L2:${useless}`] === 'expired' && st[`opp:L2:${free}`] === 'expired' && st['tx:1'] === 'expired' && st['tx:2'] === 'new' && st['dropped:GONE:1'] === 'expired', JSON.stringify(st));
+  check('alerts: closed ones stay in the history', (await call('gm_alerts', { status: 'expired' })).alerts.length >= 5 && (await call('gm_alerts', { status: 'open' })).alerts.every(a => a.status !== 'expired'));
+  Object.assign(other, before); await refresh();
+  await env.DB.prepare('DELETE FROM alerts').run();
 }
 
 // ---- Real-data regressions: empty projection stub + Questionable near kickoff ----

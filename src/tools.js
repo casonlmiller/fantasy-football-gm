@@ -83,7 +83,7 @@ export const TOOLS = [
     } },
   { name: 'gm_overview', description: 'All-leagues overview: record, rank, matchup projection, issues, playoff odds per league; merged prioritized action queue; cross-league availability of players you roster elsewhere.', inputSchema: S(), annotations: READ,
     run: env => overview(env) },
-  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, game-day plan), matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, game-day plan), one combined plan for the week (pickups, drops, lineup), look-ahead to the next two weeks, matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const d = await leagueDashboard(env, id); if (!d) throw new Error('No data for this league yet. Run gm_refresh.'); return d; } },
   { name: 'gm_rosters', description: 'Every team\'s roster in one league (compact player cards), for building trades.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => {
@@ -140,7 +140,7 @@ export const TOOLS = [
       const sc = seasonContext(await kvGet(env, 'nfl_state'));
       return zeroStarters(env, id, { season: season || null, meId: env.USER?.sleeper_user?.user_id || null, currentSeason: sc.season, currentWeek: sc.week });
     } },
-  { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
+  { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | expired (closed automatically) | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
     run: async (env, { status = 'all', limit = 60, include_simulated = true } = {}) => {
       const where = ['user_id = ?']; const binds = [userId(env)];
       if (status === 'open') where.push("status IN ('new','read')"); else if (status && status !== 'all') { where.push('status = ?'); binds.push(status); }

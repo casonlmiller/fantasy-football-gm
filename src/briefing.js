@@ -1,5 +1,6 @@
 // Daily GM briefing: built deterministically from current data, stored per local
 // date, emailed once (idempotent across cron ticks).
+import { weeklyPlan, planSummary } from './weekplan.js';
 import { loadShared, buildContext, leagueActions, lineupMoveText, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
 import { activeLeagues, getSettings, kvGet, kvPut, ukey, userId } from './store.js';
 import { localParts, hhmmToMin, nowIso, formatLocal } from './time.js';
@@ -10,7 +11,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
   const settings = shared.settings;
   const leagues = await activeLeagues(env);
   const out = { generated_at: nowIso(new Date(now)), local_date: localParts(new Date(now), settings.timezone).date, season: shared.sc,
-    actions: [], start_sit: [], waivers: [], trades: [], injuries: [], outlook: [], digest: [] };
+    actions: [], plans: [], start_sit: [], waivers: [], trades: [], injuries: [], outlook: [], digest: [] };
   let lineupDecisions = 0, waiverOpps = 0, critical = 0;
   for (const l of leagues) {
     const ctx = await buildContext(env, l.league_id, shared);
@@ -25,6 +26,8 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
         moves_text: lineupMoveText(lineup), act_by: lineup.act_by,
         posture: lineup.posture, posture_note: lineup.posture_note });
     }
+    const plan = planSummary(weeklyPlan(ctx));
+    if (plan) out.plans.push({ league: ctx.league.name, league_id: ctx.leagueId, text: plan });
     const topW = waivers.candidates.slice(0, 3);
     if (topW[0] && topW[0].score >= settings.waiver_alert_threshold) waiverOpps++;
     if (topW.length) out.waivers.push({ league: ctx.league.name, league_id: ctx.leagueId, faab: waivers.faab, items: topW.map(w => ({ add: `${w.player.name} (${w.player.pos}, ${w.player.team})`, drop: w.drop?.name || null, score: w.score, reason: w.reasons[0] || '', bid: w.faab_bid })) });
@@ -45,7 +48,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
   const rank = { critical: 0, important: 1, info: 2 };
   out.actions.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.gain ?? 0) - (a.gain ?? 0));
   const since = await kvGet(env, ukey(env, 'last_briefing_at'), '1970-01-01T00:00:00Z');
-  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE user_id = ? AND created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(userId(env), since).all();
+  const dg = await env.DB.prepare("SELECT id, severity, league_name, title, body, created_at FROM alerts WHERE user_id = ? AND status != 'expired' AND created_at > ? AND (notify_state = 'queued_digest' OR notify_state IS NULL OR severity = 'info') ORDER BY created_at DESC LIMIT 25").bind(userId(env), since).all();
   out.digest = (dg.results || []).map(r => ({ ...r, body: JSON.parse(r.body) }));
   const injCrit = out.injuries.filter(i => i.starting && ['Out', 'IR', 'Doubtful', 'Sus', 'PUP'].includes(i.status)).length;
   out.executive_summary = leagues.length
@@ -64,6 +67,7 @@ export function briefingEmail(b, tz, dashboardUrl) {
   <div style="font-size:12px;color:#8b8d98;letter-spacing:.08em;text-transform:uppercase">Fantasy GM · Daily briefing · ${esc(b.local_date)}${b.season?.week ? ` · Week ${b.season.week}` : ''}</div>
   <p style="font-size:16px;color:#f1f1f3;line-height:1.5">${esc(b.executive_summary)}</p>`;
   if (b.actions.length) html += h('Action required') + li(b.actions.filter(a => a.severity !== 'info').slice(0, 10).map(a => `<li>${sev[a.severity]} <b>${esc(a.league_name)}</b>: ${esc(a.title)} — ${esc(a.action)}${a.deadline ? ` <span style="color:#8b8d98">(by ${esc(formatLocal(a.deadline, tz))})</span>` : ''}</li>`));
+  if (b.plans?.length) html += h('Plan for the week') + li(b.plans.map(p => `<li><b>${esc(p.league)}</b>: ${esc(p.text)}</li>`));
   if (b.start_sit.length) html += h('Start / sit') + li(b.start_sit.map(s => `<li><b>${esc(s.league)}</b> (+${s.gain} proj): ${s.changes.length ? esc(s.moves_text) : 'resolve flagged starters'}${s.posture_note ? `<br><span style="color:#8b8d98">${esc(s.posture_note)}</span>` : ''}</li>`));
   if (b.waivers.length) html += h('Waiver opportunities') + li(b.waivers.map(w => `<li><b>${esc(w.league)}</b>: ${w.items.map(i => `${esc(i.add)}${i.drop ? ` (drop ${esc(i.drop)})` : ''}${i.bid ? ` FAAB $${i.bid.low}–${i.bid.high}` : ''}`).join(' · ')}</li>`));
   if (b.trades.length) html += h('Trade ideas') + li(b.trades.map(t => `<li><b>${esc(t.league)}</b>: give ${esc(t.give)} for ${esc(t.get)} with ${esc(t.partner)} (you +${t.your_gain}, them +${t.their_gain}/wk · ${esc(t.fairness)})</li>`));

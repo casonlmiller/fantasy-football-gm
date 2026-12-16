@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS alerts (
   league_name TEXT,
   title TEXT NOT NULL,
   body TEXT NOT NULL,              -- JSON: what_changed, why, action, deadline, source, link, player
-  status TEXT NOT NULL DEFAULT 'new', -- new | read | acknowledged | dismissed | completed
+  status TEXT NOT NULL DEFAULT 'new', -- new | read | acknowledged | dismissed | completed | expired (closed automatically)
   simulated INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
