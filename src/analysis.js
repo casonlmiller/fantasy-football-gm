@@ -6,6 +6,7 @@ import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
+import { trackRecord, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -268,7 +269,8 @@ export function lineupAnalysis(ctx, opponentProjected) {
     ir: (r.reserve || []).map(pid => card(ctx, pid)), taxi: (r.taxi || []).map(pid => card(ctx, pid)),
     current_total: opt.current_total, optimal_total: opt.optimal_total, gain: opt.gain,
     source_check: sourceCheck ? { ...sourceCheck, agree: sourceCheck.sleeper > 0 && sourceCheck.espn > 0 } : null,
-    changes: opt.changes.map(c => ({ start: card(ctx, c.start), bench: c.bench ? card(ctx, c.bench) : null, gain: c.gain })),
+    changes: opt.changes.map(c => { const start = card(ctx, c.start), bench = c.bench ? card(ctx, c.bench) : null; return { start, bench, gain: c.gain, track: trackRecord(start, bench) }; }),
+    track_record: { table: TRACK_RECORD, note: TRACK_NOTE },
     moves: opt.moves.map(m => ({ slot: slotLabel(m.slot), raw_slot: m.slot, index: m.index, out: m.out ? card(ctx, m.out) : null, in: m.in ? card(ctx, m.in) : null, moved: m.moved, gain: m.gain })),
     // The lineup must be set before the FIRST kickoff among every player the changes touch.
     act_by: opt.moves.flatMap(m => [m.out, m.in]).filter(Boolean).map(pid => ctx.pinfo(pid)).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort()[0] || null,

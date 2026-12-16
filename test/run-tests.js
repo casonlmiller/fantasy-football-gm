@@ -9,6 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { trackRecord, TRACK_RECORD } from '../src/calibration.js';
 
 installFetch();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
@@ -256,6 +257,16 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   check('Questionable starter <24h before kickoff alerts as important', qNear.length === 1 && qNear[0].severity === 'important' && qNear[0].category === 'injury', qNear[0]?.title);
   net.kickoffHours = 72; net.projStub.delete(target); net.espnDrop.delete(target); await espnDue(); players[target].injury_status = null;
   await call('gm_refresh', { league_id: 'L2' });
+}
+
+// ---- Track record of projected edges ----
+{
+  const p = (pos, proj, has_proj = true) => ({ pos, proj, has_proj });
+  check('track record: bins are contiguous and rise with the edge', Object.values(TRACK_RECORD).every(rows => rows[0][0] === 0 && rows.at(-1)[1] === null && rows.every((r, i) => !i || (r[0] === rows[i - 1][1] && r[2] > rows[i - 1][2]))));
+  check('track record: RB vs WR uses the flex table', trackRecord(p('RB', 14), p('WR', 10)).pct === 67 && trackRecord(p('WR', 10.5), p('TE', 10)).label === 'Coin flip');
+  check('track record: nothing claimed for untested pairs', trackRecord(p('QB', 20), p('WR', 10)) === null && trackRecord(p('WR', 10), p('WR', 0)) === null && trackRecord(p('WR', 10, false), p('WR', 5)) === null && trackRecord(p('WR', 5), p('WR', 9)) === null && trackRecord(p('WR', 9), null) === null);
+  const lu = (await call('gm_league', { league_id: 'L1' })).lineup;
+  check('track record: attached to lineup changes', lu.track_record.table.FLEX && lu.changes.every(c => 'track' in c), JSON.stringify(lu.changes.map(c => c.track?.pct ?? null)));
 }
 
 // ---- Two projection sources blended ----

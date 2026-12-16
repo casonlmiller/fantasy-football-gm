@@ -34,3 +34,25 @@ Nothing here is deployed until the owner says so.
 **Week label.** Pages and the briefing showed Sleeper's `display_week` (14) while the advice, matchup and projections were already for `week` (15). They now show the week the advice is for.
 
 **Sources.** https://docs.sleeper.com/ ("Get NFL state": `display_week` "can be different than week"); live Sleeper state on 2026-12-15.
+
+## Round 3: the track record of projected edges
+
+**Change.** Each suggested swap, and the two-player comparison, now says how often players with that size of projected edge have actually scored more: coin flip, slight, solid or strong edge, with the percentage. It replaces a fixed "5+ points is a clear edge" note.
+
+**Evidence.** `tools/backtest.mjs`, 2025 weeks 1-18 and 2026 weeks 1-14, PPR, Sleeper/ESPN average. RB/WR/TE pairs, both projected for 6+ points:
+
+| Projected edge | 2025 | 2026 | Both | Average actual gain |
+|---|---|---|---|---|
+| 0-1 | 52.5% | 52.2% | 52.4% | +0.5 |
+| 1-2 | 57.0% | 56.8% | 56.9% | +1.5 |
+| 2-3 | 60.2% | 60.9% | 60.5% | +2.3 |
+| 3-5 | 66.7% | 66.9% | 66.8% | +4.0 |
+| 5-8 | 73.6% | 74.5% | 74.0% | +6.4 |
+| 8-12 | 80.9% | 83.0% | 81.9% | +9.3 |
+| 12+ | 88.0% | 90.2% | 89.1% | +14.4 |
+
+QB, K and DEF have their own tables; their two seasons agree less closely, mostly in the small bins. The projected edge is close to the real average gain, so the projections are well calibrated.
+
+**Limits.** Only players who played are counted, so it ignores the risk of a late scratch. Measured in PPR; other scoring was not tested. Pairs share players, so the pair counts overstate how much independent evidence there is. Pairs across groups (QB vs WR in superflex) show nothing, because they were not tested.
+
+**Sources.** Sleeper projections and stats, ESPN projections (both unofficial), DynastyProcess ID map. A web search found no published equivalent; the nearest was an analysis of ESPN's average error: https://deadspin.com/how-accurate-are-espns-fantasy-football-projections-1669439884/

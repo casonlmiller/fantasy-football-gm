@@ -21,7 +21,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
     if (lineup && (lineup.gain >= 1 || lineup.issues.some(i => i.severity !== 'info'))) {
       lineupDecisions++;
       out.start_sit.push({ league: ctx.league.name, league_id: ctx.leagueId, gain: lineup.gain, current_total: lineup.current_total, optimal_total: lineup.optimal_total,
-        changes: lineup.changes.map(c => ({ start: c.start.name, start_proj: c.start.proj, start_opp: c.start.opp, bench: c.bench?.name || null, bench_proj: c.bench?.proj ?? null, gain: c.gain, kickoff: c.start.kickoff })),
+        changes: lineup.changes.map(c => ({ start: c.start.name, start_proj: c.start.proj, start_opp: c.start.opp, bench: c.bench?.name || null, bench_proj: c.bench?.proj ?? null, gain: c.gain, track: c.track, kickoff: c.start.kickoff })),
         moves_text: lineupMoveText(lineup), act_by: lineup.act_by,
         posture: lineup.posture, posture_note: lineup.posture_note });
     }

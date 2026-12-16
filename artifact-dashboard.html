@@ -583,7 +583,7 @@ function movesHero(L) {
   }
   return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
     ${flagged.length ? `<div class="stack">${flagged.map(issueRow).join('')}</div>` : ''}
-    ${hasMoves ? movesList(lu) + sourceCheckNote(lu) : ''}
+    ${hasMoves ? movesList(lu) + trackLines(lu) + sourceCheckNote(lu) : ''}
     <div class="row">${sleeper}<a class="btn small" href="#start-sit">Compare options</a><span class="small muted">Fantasy GM never changes your lineup; you make the move in Sleeper.</span></div></section>`;
 }
 function briefingSummary() {
@@ -642,6 +642,15 @@ function compareContextRows(A, B) {
   return [['Betting line', line], ['Weather at kickoff', wx], ['Practice report', pr], ['Expected points', xp], ['Snap share (earlier → last 2)', sn], ['Trade value (FantasyCalc)', mv], ['Latest news', nw]]
     .map(([l, f]) => `<tr><td class="muted">${l}</td><td>${f(A)}</td><td>${f(B)}</td></tr>`).join('');
 }
+// How often the higher-projected player has actually won, for a pair of players (same rule as src/calibration.js).
+function trackFor(a, b, rec) {
+  if (!a || !b || !rec || a.has_proj === false || b.has_proj === false || !(a.proj > 0) || !(b.proj > 0)) return null;
+  const g = p => (['RB', 'WR', 'TE'].includes(p.pos) ? 'FLEX' : p.pos), rows = g(a) === g(b) ? rec.table[g(a)] : null, edge = Math.abs(a.proj - b.proj);
+  const hit = rows && edge >= 0.05 ? rows.find(([lo, hi]) => edge >= lo && (hi === null || edge < hi)) : null;
+  return hit ? { from: hit[0], to: hit[1], pct: hit[2], label: hit[2] < 55 ? 'Coin flip' : hit[2] < 65 ? 'Slight edge' : hit[2] < 75 ? 'Solid edge' : 'Strong edge' } : null;
+}
+const trackLine = (t, hi, lo) => (t ? `<div class="small"><span class="tag ${t.pct >= 65 ? 'good' : t.pct < 55 ? 'warn' : ''}">${t.label}</span> <b>${esc(hi.name)}</b> over ${esc(lo.name)}: players projected ${t.to === null ? `${t.from}+` : `${t.from}–${t.to}`} pts higher have scored more <b>${t.pct}%</b> of the time.</div>` : '');
+const trackLines = lu => (lu.changes || []).map(c => trackLine(c.track, c.start, c.bench)).join('');
 // Do both projection sources, taken alone, prefer the recommended lineup?
 function sourceCheckNote(lu) {
   const c = lu.source_check;
@@ -662,7 +671,8 @@ function viewStartSit() {
   ${lu.issues.length ? `<div class="stack">${lu.issues.map(i => `<div class="banner ${i.severity === 'critical' ? 'err' : i.severity === 'important' ? 'warnb' : ''} small"><span class="sev ${i.severity}">${i.severity}</span> ${esc(i.text)}</div>`).join('')}</div>` : ''}
   <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b class="${lu.gain < 0.05 ? 'good' : ''}">${lu.gain < 0.05 ? 'Set' : sfx(lu.gain)}</b><em>${(lu.moves || []).length} slot change${(lu.moves || []).length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
   ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
-    <p class="note">${lu.gain >= 5 ? 'Clear edge on projections.' : 'Small edge; matchup context or news can reasonably override it.'} Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: ${L.sources.projections_espn?.used ? 'average of Sleeper and ESPN projections' : 'Sleeper projections'} (unofficial), scored with your league settings.</p>${sourceCheckNote(lu)}`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
+    ${trackLines(lu)}${sourceCheckNote(lu)}
+    <p class="note">Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: ${L.sources.projections_espn?.used ? 'average of Sleeper and ESPN projections' : 'Sleeper projections'} (unofficial), scored with your league settings. ${esc(lu.track_record?.note || '')}</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
   <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
     <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended (${esc(v)})</th><th class="n">Pts / proj</th></tr></thead><tbody>
     ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.game_status ? ` ${gameChip(c)}` : c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(c)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.game_status ? ` ${gameChip(r)}` : r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(r)}</td></tr>`; }).join('')}
@@ -671,7 +681,7 @@ function viewStartSit() {
     ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Floor (p25)', 'floor'], ['Ceiling (p75)', 'ceiling'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}
       <tr><td class="muted">Sleeper / ESPN</td>${[A, B].map(p => `<td>${p.proj_by ? `${fx(p.proj_by.sleeper)} / ${fx(p.proj_by.espn)}` : '—'}</td>`).join('')}</tr>
       <tr><td class="muted">Matchup</td><td>${esc(A.bye ? 'BYE' : A.opp || '—')}</td><td>${esc(B.bye ? 'BYE' : B.opp || '—')}</td></tr><tr><td class="muted">Status</td><td>${esc(A.inj || 'Healthy')}${A.locked ? ' · locked' : ''}</td><td>${esc(B.inj || 'Healthy')}${B.locked ? ' · locked' : ''}</td></tr><tr><td class="muted">Last 5</td><td>${(A.last || []).map(x => fx(x)).join(' · ')}</td><td>${(B.last || []).map(x => fx(x)).join(' · ')}</td></tr>${compareContextRows(A, B)}</tbody></table></div>
-      <div class="small">${(A.proj ?? 0) === (B.proj ?? 0) ? 'Even on projections.' : `<b>${esc((A.proj ?? 0) > (B.proj ?? 0) ? A.name : B.name)}</b> projects ${fx(Math.abs((A.proj ?? 0) - (B.proj ?? 0)))} pts higher.`}</div>` : '<p class="small muted">Pick two players from your roster.</p>'}`)}`;
+      <div class="small">${(A.proj ?? 0) === (B.proj ?? 0) ? 'Even on projections.' : `<b>${esc((A.proj ?? 0) > (B.proj ?? 0) ? A.name : B.name)}</b> projects ${fx(Math.abs((A.proj ?? 0) - (B.proj ?? 0)))} pts higher.`}</div>${trackLine(trackFor(A, B, lu.track_record), ...((A.proj ?? 0) >= (B.proj ?? 0) ? [A, B] : [B, A]))}` : '<p class="small muted">Pick two players from your roster.</p>'}`)}`;
 }
 function viewWaivers() {
   const id = S.leagueId, key = `${id}|${S.wPos}`, W = S.waivers[key];

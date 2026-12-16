@@ -25,6 +25,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 ## Projections (since 2026-12-15, `src/projections.js`)
 - `proj` = average of Sleeper's and ESPN's weekly projections in league scoring; one source alone when the other has none. `proj_by` on every card has each source's number; `lineup.source_check` says whether each source alone prefers the recommended lineup.
 - ESPN comes from `lm-api-reads.fantasy.espn.com` (`kona_player_info`, filter in the `x-fantasy-filter` header), kv `proj_espn:<season>:<week>`, joined through the DynastyProcess ID map (`idmaps` kv) because Sleeper's own `espn_id` is mostly missing. Ignored when over a day old.
+- `src/calibration.js`: measured win rate of the higher-projected player by size of edge (`changes[].track`, `lineup.track_record`). Regenerate with `node --no-warnings tools/backtest.mjs 2025:18 2026:14`; the dashboard's `trackFor` repeats the same lookup rule.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
 
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
