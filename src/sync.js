@@ -224,6 +224,7 @@ export async function syncLeague(env, leagueId, sc, { daily = false } = {}) {
   if (r3 !== true) warnings.push(r3);
   const playoffStart = league.settings?.playoff_week_start || 15;
   if (sc.week && sc.week >= playoffStart - 1) { const r = await optional('bracket', () => sleeper.winnersBracket(leagueId)); if (r !== true) warnings.push(r); }
+  if (sc.week && sc.week >= playoffStart) { const r = await optional('lbracket', () => sleeper.losersBracket(leagueId)); if (r !== true) warnings.push(r); }
 
   if (sc.week && sc.mode === 'regular') {
     // Completed weeks' scores (immutable once final; latest re-fetched daily).

@@ -9,6 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
 import { tradeWindow } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
@@ -183,6 +184,46 @@ check('trade finder: proposals are mutually beneficial', tf.proposals.every(p =>
   L1.league.settings.trade_deadline = 13;
   await call('gm_refresh', { league_id: 'L1' });
   check('before the deadline: trading open again', (await call('gm_league', { league_id: 'L1' })).league.trading.open === true);
+}
+
+// ---- Playoff status from the brackets ----
+{
+  // Same shape as Boomer Scoobs 2026: 10 teams, 6 qualify, seeds 10 and 1 have byes.
+  const W = [{ m: 1, r: 1, t1: 7, t2: 8, w: null, l: null }, { m: 2, r: 1, t1: 5, t2: 3, w: null, l: null }, { m: 3, r: 2, t1: 10, t2: null, t2_from: { w: 1 }, w: null, l: null }, { m: 4, r: 2, t1: 1, t2: null, t2_from: { w: 2 }, w: null, l: null },
+    { m: 5, r: 2, p: 5, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 }, w: null, l: null }, { m: 6, r: 3, p: 1, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, w: null, l: null }, { m: 7, r: 3, p: 3, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, w: null, l: null }];
+  const L = [{ m: 1, r: 1, t1: 4, t2: 9, w: null, l: null }, { m: 2, r: 1, t1: 6, t2: 2, w: null, l: null }];
+  const st = (rosterId, week = 15, winners = W, s = {}) => playoffStatus({ mode: 'regular', week, settings: { playoff_week_start: 15, playoff_round_type: 0, last_scored_leg: 14, ...s }, winners, losers: L, rosterId });
+  check('playoffs: title game, bye and consolation are told apart', st(7).stage === 'title' && st(7).opponent === 8 && st(10).stage === 'bye' && st(10).plays === false && st(9).stage === 'consolation' && st(9).opponent === 4);
+  check('playoffs: nothing claimed before the bracket is final', st(7, 14) === null && st(7, 15, W, { last_scored_leg: 13 }) === null && st(7, 15, []) === null && st(7, 15, W, { playoff_round_type: 1 }) === null && st(7, 18) === null);
+  check('playoffs: waiting while last week\'s result is missing', st(7, 16).stage === 'waiting' && st(7, 16).opponent === null && st(9, 16).stage === 'waiting');
+  const R2 = structuredClone(W); Object.assign(R2[0], { w: 7, l: 8 }); Object.assign(R2[1], { w: 3, l: 5 }); R2[2].t2 = 7; R2[3].t2 = 3; R2[4].t1 = 8; R2[4].t2 = 5;
+  check('playoffs: round 2 and placement game', st(7, 16, R2).opponent === 10 && st(7, 16, R2).title_hopes === true && st(8, 16, R2).stage === 'placement' && st(8, 16, R2).label === 'Playing for 5th place');
+  const R3 = structuredClone(R2); Object.assign(R3[2], { w: 10, l: 7 }); Object.assign(R3[3], { w: 1, l: 3 }); Object.assign(R3[4], { w: 8, l: 5 }); R3[5].t1 = 10; R3[5].t2 = 1; R3[6].t1 = 7; R3[6].t2 = 3;
+  check('playoffs: final, third place and eliminated', st(10, 17, R3).stage === 'final' && st(7, 17, R3).label === 'Playing for 3rd place' && st(8, 17, R3).stage === 'eliminated' && st(8, 17, R3).plays === false);
+
+  const T = (...w) => w.map((wins, i) => ({ roster_id: i + 1, wins, ties: 0 }));
+  const G = [[1, 2], [3, 4]];
+  const sk = (table, rosterId = 1, spots = 2, settings = {}) => lastWeekStakes({ table, games: G, rosterId, spots, settings });
+  check('last week: win and in, lose and out', JSON.stringify(sk(T(8, 7, 10, 2))) === '{"win":"in","lose":"open"}' && JSON.stringify(sk(T(7, 8, 8, 3), 1, 1)) === '{"win":"open","lose":"out"}');
+  check('last week: clinched and eliminated', /clinched/.test(stakesText(sk(T(12, 5, 6, 4)))) && /no longer/.test(stakesText(sk(T(2, 9, 10, 11)))));
+  check('last week: not claimed with divisions or median games', sk(T(8, 7, 10, 2), 1, 2, { divisions: 2 }) === null && sk(T(8, 7, 10, 2), 1, 2, { league_average_match: 1 }) === null && stakesText(null) === null);
+
+  // Through the app: Sleeper's weekly pairing is stale, the bracket says otherwise.
+  const mine = 3, stale = L1.matchups[WEEK].find(m => m.roster_id === mine).matchup_id, staleOpp = L1.matchups[WEEK].find(m => m.matchup_id === stale && m.roster_id !== mine).roster_id;
+  const opp = [1, 2, 4, 5, 6].find(x => x !== staleOpp), bye = [7, 8, 9].find(x => x !== staleOpp);
+  L1.league.settings.playoff_week_start = WEEK;
+  const bracket = t => ({ w: [{ m: 1, r: 1, ...t, w: null, l: null }, { m: 2, r: 2, p: 1, t1: bye, t2: null, t2_from: { w: 1 }, w: null, l: null }], l: [] });
+  net.brackets = { L1: bracket({ t1: mine, t2: opp }) };
+  await call('gm_refresh', { league_id: 'L1' });
+  const a = await call('gm_league', { league_id: 'L1' });
+  check('playoff week: opponent comes from the bracket, not the stale pairing', a.matchup.opponent.roster_id === opp && a.matchup.opp_projected > 0 && a.playoff.status.stage === 'title' && a.strategy.label === 'Playoffs, round 1 of 2', `bracket ${opp}, stale ${staleOpp}`);
+  net.brackets = { L1: { w: [{ m: 1, r: 1, t1: opp, t2: bye, w: null, l: null }, { m: 2, r: 2, p: 1, t1: mine, t2: null, t2_from: { w: 1 }, w: null, l: null }], l: [] } };
+  await call('gm_refresh', { league_id: 'L1' });
+  const b = await call('gm_league', { league_id: 'L1' }), o = await call('gm_overview', {});
+  check('playoff bye: no opponent and no lineup chores', b.matchup.bye_week === true && b.matchup.label === 'First-round bye' && o.leagues.find(x => x.league_id === 'L1').matchup === null && !o.action_queue.some(x => x.league_id === 'L1' && ['lineup', 'injury'].includes(x.category)));
+  L1.league.settings.playoff_week_start = 15; net.brackets = null;
+  await call('gm_refresh', { league_id: 'L1' });
+  check('regular season: no playoff status', (await call('gm_league', { league_id: 'L1' })).playoff.status === null);
 }
 
 // ---- Zero-or-worse starters ----

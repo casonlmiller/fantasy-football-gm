@@ -274,7 +274,8 @@ export function installFetch() {
       if ((m = rest.match(/^\/matchups\/(\d+)$/))) return ok(L.matchups[m[1]] || []);
       if ((m = rest.match(/^\/transactions\/(\d+)$/))) return ok(transactions[lm[1]][m[1]] || []);
       if (rest === '/traded_picks') return ok(lm[1] === 'L2' ? [{ season: '2027', round: 1, roster_id: 4, previous_owner_id: 4, owner_id: 7 }] : []);
-      if (rest === '/winners_bracket') return ok([]);
+      if (rest === '/winners_bracket') return ok(net.brackets?.[lm[1]]?.w || []);
+      if (rest === '/losers_bracket') return ok(net.brackets?.[lm[1]]?.l || []);
     }
     if (p === '/v1/players/nfl') return ok(players);
     if (p.startsWith('/v1/players/nfl/trending/add')) return ok(ranked.slice(150, 170).map((pid, i) => ({ player_id: pid, count: 5000 - i * 200 })));

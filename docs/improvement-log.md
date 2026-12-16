@@ -147,3 +147,21 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 **Limits.** "No deadline" is assumed to be stored as a week past 18 (neither league uses it). Off-season trading in dynasty leagues is treated as open; not checked on a real league.
 
 **Sources.** https://support.sleeper.com/en/articles/2435411-when-is-my-trade-deadline; https://support.sleeper.com/en/articles/4258022-can-i-disable-trading; Sleeper transactions and league settings (official API, read 2026-12-15).
+
+## Round 8: playoff status and the right opponent
+
+**Change.** Once the fantasy playoffs start, the app reads Sleeper's brackets and shows whether you are in, on a bye, in a placement or consolation game, or out. The opponent comes from the bracket, strategy tips follow your status, and lineup chores and alerts stop in a week with no game. In the last regular-season week it states what a win or a loss guarantees.
+
+**Why.** In week 15 (2026) Boomer Scoobs' playoffs had started, but the app said "Early season". It also showed the wrong opponent: Sleeper's weekly matchups still listed a regular-season pairing (a team with a first-round bye), while the bracket had the real consolation game.
+
+**Evidence.** The bracket logic was replayed on every playoff week of five completed seasons (Boomer Scoobs 2023-2025, CFFL 2024-2025). It named the same opponent, or no game, as Sleeper's final matchups in 122 of 122 team-weeks.
+
+**Win/lose statements** are certain, not estimated: every combination of the week's results is tried, and any tie on wins counts as going either way. They are not shown for leagues with divisions or median games. The playoff percentage is still the simple simulation from before.
+
+**Limits.** Leagues with multi-week playoff rounds get no status, because that format was not available to check. In the past consolation brackets checked by hand (2024 and 2025, both leagues), Sleeper advanced the lower-scoring team in the first round, so "winning" there may mean heading toward last place. The app only says to check the league's rules.
+
+**Sources.** Sleeper brackets, matchups and league settings (official API, https://docs.sleeper.com/), read 2026-12-15.
+
+## Not done
+- Alert volume: on 2026-12-15 production had 8 critical and 83 important alerts open.
+- Whether betting lines, weather or snap trends would improve projections was not tested.

@@ -135,6 +135,7 @@ export const sleeper = {
   matchups: (id, week) => fetchJson(`${SLEEPER}/league/${id}/matchups/${week}`, { allowNull: true }).then(x => x || []),
   transactions: (id, round) => fetchJson(`${SLEEPER}/league/${id}/transactions/${round}`, { allowNull: true }).then(x => x || []),
   winnersBracket: id => fetchJson(`${SLEEPER}/league/${id}/winners_bracket`, { allowNull: true, retries: 1 }).then(x => x || []),
+  losersBracket: id => fetchJson(`${SLEEPER}/league/${id}/losers_bracket`, { allowNull: true, retries: 1 }).then(x => x || []),
   tradedPicks: id => fetchJson(`${SLEEPER}/league/${id}/traded_picks`, { allowNull: true }).then(x => x || []),
   trending: (type = 'add', hours = 24, limit = 50) => fetchJson(`${SLEEPER}/players/nfl/trending/${type}?lookback_hours=${hours}&limit=${limit}`),
   // ~5 MB. Sleeper asks callers to fetch this at most once per day.

@@ -32,6 +32,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
 - **Deploy order for this branch:** republish the dashboard before the Worker. The old page reads `lineup.variants`, which the new Worker no longer sends.
 - `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
+- `src/playoffs.js` (`ctx.playoffs`): status and opponent from Sleeper's winners/losers brackets once the last regular-season week is scored. Never take a playoff opponent from the weekly matchups alone: early in the week they can still hold the old pairing. `plays: false` means the lineup does not count this week.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
 
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
@@ -71,7 +72,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 125 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-tests.js`: 180 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands
