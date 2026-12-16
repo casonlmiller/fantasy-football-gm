@@ -46,6 +46,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 
 ## Win and playoff odds (round 14, 2026-12-16, `src/odds.js`)
 - `matchup.chance` (win estimate) and `playoffOdds` use `weekOutlook`: best lineup by projection, points already scored, share still to play. Constants come from `tools/oddstest.mjs` (`node --no-warnings tools/oddstest.mjs 2023 14 <league ids>`; `ODDS_CACHE=<file>` keeps the download). `playoff.if_win` / `if_lose` are my odds after this week's result; `playoff.rooting` lists other games that move them by 4+ points.
+- Deployed 2026-12-16: dashboard `1797431350-88d9`, Worker `f2e21dde`. Either order works for rolling it back.
 - Do not go back to past scores for the current week: tested worse than a coin flip.
 
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
