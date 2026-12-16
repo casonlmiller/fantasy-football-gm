@@ -9,6 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
+import { tradeWindow } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
 
@@ -164,6 +165,25 @@ let rejected = false; try { await call('gm_trade_evaluate', { league_id: 'L1', p
 check('trade evaluator rejects players not on my roster', rejected);
 const tf = await call('gm_trade_finder', { league_id: 'L1' });
 check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0.3) && tf.proposals.every(p => ![...p.give, ...p.get].some(x => ['K', 'DEF'].includes(x.pos))), `${tf.proposals.length} proposals`);
+
+{
+  const w = (mode, week, settings, games) => tradeWindow({ mode, week, settings, games });
+  const s = { trade_deadline: 11 }, done = [{ state: 'post' }, { state: 'post' }], live = [{ state: 'post' }, { state: 'in' }];
+  check('trade window: open before and during the deadline week', w('regular', 10, s).open && w('regular', 11, s, live).open && w('regular', 11, s, live).last_week === true);
+  check('trade window: closes when the deadline week\'s last game ends', !w('regular', 11, s, done).open && !w('regular', 12, s).open && !w('postseason', 1, s).open);
+  check('trade window: no deadline, off-season and trading turned off', w('regular', 17, { trade_deadline: 99 }).open && w('regular', 17, {}).open && w('offseason', null, s).open && !w('regular', 2, { disable_trades: 1 }).open);
+  const note = /Trading closed after the last game of week 11/;
+  L1.league.settings.trade_deadline = 11;
+  await call('gm_refresh', { league_id: 'L1' });
+  const f = await call('gm_trade_finder', { league_id: 'L1' });
+  const e = await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [MY.benchRb], get: [partner.players[0].id] });
+  const d = await call('gm_league', { league_id: 'L1' });
+  check('after the deadline: no trade ideas, and a comparison says it is closed', f.proposals.length === 0 && note.test(f.trading.note) && note.test(e.reasons[0]) && d.league.trading.open === false);
+  check('after the deadline: strategy tips do not suggest trading', !/consolidat|Consider selling/i.test(d.strategy.advice.join(' ')), d.strategy.advice.join(' '));
+  L1.league.settings.trade_deadline = 13;
+  await call('gm_refresh', { league_id: 'L1' });
+  check('before the deadline: trading open again', (await call('gm_league', { league_id: 'L1' })).league.trading.open === true);
+}
 
 // ---- Zero-or-worse starters ----
 {

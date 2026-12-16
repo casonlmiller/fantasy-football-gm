@@ -197,6 +197,7 @@ export async function buildContext(env, leagueId, shared) {
 
   return {
     leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner, market, marketAt,
+    trading: tradeWindow({ mode: sc.mode, week, settings: league.settings, games }),
     scheduleKnown, settingsL: league.settings || {}, formatTags: scoringFormat(scoring, league.roster_positions || []),
     leagueType: ({ 0: 'Redraft', 1: 'Keeper', 2: 'Dynasty' })[league.settings?.type] || 'Redraft',
   };
@@ -398,6 +399,21 @@ function waiverScheduleNote(s) {
 }
 
 // ---------- Trades ----------
+/**
+ * Can this league still trade? Sleeper closes trading when the last game of the deadline week ends
+ * (support.sleeper.com article 2435411; in 7 real league seasons the last trades came during that week).
+ * Sleeper stores "no deadline" as a week past the season (99).
+ */
+export function tradeWindow({ mode, week, settings = {}, games = [] }) {
+  const deadline = +settings.trade_deadline || null;
+  const real = deadline && deadline <= 18 ? deadline : null;
+  if (settings.disable_trades) return { open: false, deadline_week: real, note: 'The commissioner has turned trading off in this league.' };
+  if (!real) return { open: true, deadline_week: null, note: null };
+  const over = mode === 'postseason' || (mode === 'regular' && (week > real || (week === real && games.length > 0 && games.every(g => g.state === 'post'))));
+  if (over) return { open: false, deadline_week: real, note: `Trading closed after the last game of week ${real}. No more trades this season.` };
+  return { open: true, deadline_week: real, last_week: mode === 'regular' && week === real,
+    note: mode === 'regular' && week === real ? `Last chance to trade: the deadline is the end of this week's final game (week ${real}).` : `Trade deadline: the end of week ${real}'s final game.` };
+}
 function rosterAfter(roster, give, get) {
   const pool = activePool(roster).filter(p => !give.includes(p)).concat(get);
   return pool;
@@ -447,8 +463,9 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
     why.push(`Trade market (FantasyCalc, ${market.format}): you give ${market.give.toLocaleString('en-US')} in value and get ${market.get.toLocaleString('en-US')} (${market.diff >= 0 ? '+' : ''}${market.diff_pct}%).`);
     if (market.diff_pct <= -25) risks.push(`By trade-market value you give up about ${Math.abs(market.diff_pct)}% more than you get.`);
   }
+  if (!ctx.trading.open) why.unshift(`${ctx.trading.note} This verdict is for reference only.`);
   return {
-    partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
+    trading: ctx.trading, partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
     give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks,
     you: mine, them: theirs, verdict, reasons: why, risks, market,
     method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) an outlook for the coming weeks: the current projection (QB, K and DEF pulled toward average, as their gaps fade), or a toned-down recent average for players without one (bye, injured). Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
@@ -468,6 +485,7 @@ export function marketCompare(ctx, give, get) {
 export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
   const me = ctx.myRoster;
   if (!me) return { proposals: [] };
+  if (!ctx.trading.open) return { proposals: [], trading: ctx.trading, method: ctx.trading.note };
   const top = (roster, n) => activePool(roster).map(p => ctx.pinfo(p)).filter(p => p && p.games >= 2 && !p.out && !['K', 'DEF'].includes(p.primary)).sort((a, b) => b.ros - a.ros).slice(0, n);
   const mine = top(me, 12);
   const proposals = [];
@@ -496,7 +514,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
     }
   }
   proposals.sort((x, y) => y.your_gain + y.their_gain - (x.your_gain + x.their_gain));
-  return { proposals: proposals.slice(0, limit), method: '1-for-1 swaps across positions (no kickers or defenses: similar ones are usually free on waivers) where both teams\' optimal lineups improve on the outlook for the coming weeks (current projections; toned-down recent averages for players without one). Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
+  return { proposals: proposals.slice(0, limit), trading: ctx.trading, method: '1-for-1 swaps across positions (no kickers or defenses: similar ones are usually free on waivers) where both teams\' optimal lineups improve on the outlook for the coming weeks (current projections; toned-down recent averages for players without one). Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
 }
 
 // ---------- Standings, playoff odds, league intelligence ----------
@@ -592,11 +610,12 @@ export function strategy(ctx, odds, table, strength) {
   const depthRank = leagueDepth.filter(d => d > benchDepth).length + 1;
   let label, advice = [];
   if (pct == null) { label = ctx.sc.mode === 'offseason' ? 'Offseason' : 'Early season'; advice.push('Not enough completed weeks for playoff odds; prioritise lineup quality and high-upside waiver adds.'); }
-  else if (pct >= 70) { label = 'Contender'; advice.push('Prioritise starting-lineup quality; consolidate depth into stronger starters.'); }
+  else if (pct >= 70) { label = 'Contender'; advice.push(`Prioritise starting-lineup quality${ctx.trading.open ? '; consolidate depth into stronger starters' : ': pick up backups for your key starters'}.`); }
   else if (pct >= 30) { label = 'Bubble'; advice.push('Prioritise immediate wins: maximise this week\'s projection and stream favourable matchups.'); }
-  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? 'Consider selling older producers for younger players and picks.' : 'Use waivers on players who could earn a bigger role; keep starting your highest projections.'); }
-  if (depthRank <= Math.ceil(table.length / 3)) advice.push('Your bench is among the deepest in the league: look for 2-for-1 consolidation trades.');
+  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? (ctx.trading.open ? 'Consider selling older producers for younger players and picks.' : 'Use bench spots on young players now; sell older producers once trading reopens after the season.') : 'Use waivers on players who could earn a bigger role; keep starting your highest projections.'); }
+  if (depthRank <= Math.ceil(table.length / 3)) advice.push(`Your bench is among the deepest in the league${ctx.trading.open ? ': look for 2-for-1 consolidation trades' : ''}.`);
   if (depthRank > table.length - Math.ceil(table.length / 3)) advice.push('Your bench is thin: prioritise waiver adds for injury insurance.');
+  if (ctx.trading.last_week) advice.unshift(ctx.trading.note);
   if (myStr?.weaknesses.length) advice.push(`Weakest starting group vs league median: ${myStr.weaknesses.join(', ')}.`);
   return { label, playoff_pct: pct ?? null, advice, bench_depth_rank: depthRank };
 }
@@ -658,7 +677,7 @@ export async function leagueDashboard(env, leagueId, shared) {
     league: {
       id: ctx.leagueId, name: ctx.league.name, season: ctx.league.season, status: ctx.league.status, total_rosters: ctx.league.total_rosters,
       type: ctx.leagueType, format: ctx.formatTags, roster_positions: ctx.league.roster_positions, scoring_settings: ctx.scoring,
-      playoff_week_start: ctx.settingsL.playoff_week_start, playoff_teams: ctx.settingsL.playoff_teams, trade_deadline: ctx.settingsL.trade_deadline,
+      playoff_week_start: ctx.settingsL.playoff_week_start, playoff_teams: ctx.settingsL.playoff_teams, trade_deadline: ctx.settingsL.trade_deadline, trading: ctx.trading,
       waiver_type: waivers.waiver_type, waiver_budget: ctx.settingsL.waiver_budget, sleeper_url: sleeperLeagueUrl(ctx.leagueId),
     },
     me: ctx.myRoster ? { roster_id: ctx.myRoster.roster_id, team: ctx.teamName(ctx.myRoster) } : null,

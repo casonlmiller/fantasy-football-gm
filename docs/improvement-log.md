@@ -135,3 +135,15 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 **Limits.** The kicker slope is unstable (0.85 in 2025, about 0 in 2026). The outlook says nothing about injury return dates or future opponents. The synthetic test leagues now produce no trade proposals, so the trade rules were checked on the real leagues only.
 
 **Sources.** Data as in round 3, plus Sleeper matchups and rosters (official). A search for published streaming studies found none with usable numbers.
+
+## Round 7: no trade advice after the deadline
+
+**Change.** Once a league's trade deadline has passed, the trade finder, daily briefing, strategy tips and AI assistant tool stop suggesting trades. The Trade Center says trading is closed; the analyzer still works for comparing players. During the deadline week, the strategy tips lead with a "last chance to trade" reminder. Leagues with trading turned off are handled the same way.
+
+**Why.** Both leagues' deadlines passed in week 11, but in week 15 the app still proposed trades that Sleeper would not allow.
+
+**How the deadline works.** Sleeper says it falls when the final game of the chosen week ends. Transactions agree: in 7 league seasons (Boomer Scoobs 2023-2026, CFFL 2024-2026, all set to week 11), trades were made during week 11, as late as Sunday afternoon, and none after it.
+
+**Limits.** "No deadline" is assumed to be stored as a week past 18 (neither league uses it). Off-season trading in dynasty leagues is treated as open; not checked on a real league.
+
+**Sources.** https://support.sleeper.com/en/articles/2435411-when-is-my-trade-deadline; https://support.sleeper.com/en/articles/4258022-can-i-disable-trading; Sleeper transactions and league settings (official API, read 2026-12-15).

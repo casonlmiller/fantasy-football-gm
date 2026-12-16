@@ -31,6 +31,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `ros` (waivers, trades, position strength) is `outlook()` in `src/calibration.js`: the current projection, with QB/K/DEF gaps shrunk; players without a projection use a shrunk recent average.
 - `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
 - **Deploy order for this branch:** republish the dashboard before the Worker. The old page reads `lineup.variants`, which the new Worker no longer sends.
+- `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
 
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
