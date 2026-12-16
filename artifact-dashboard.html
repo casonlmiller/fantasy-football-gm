@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>Fantasy Football GM</title>
+<meta name="claude:search" content="Fantasy football manager dashboard for Sleeper leagues. Shows recommended lineup changes, start/sit comparisons, waiver pickups, playoff status, league standings, injury alerts and a daily briefing, with sources and update times. Advisory only: it never changes a lineup. Dark and light scoreboard style.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -54,6 +55,8 @@
 :root[data-accent="pink"] { --acc-l: #b8336e; --acc-d: #ff8fbe; --acc-ink-d: #2e0a1a; }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font-body); }
+html { padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px); scroll-padding-top: env(safe-area-inset-top, 0px); }
+[hidden] { display: none !important; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--surface); }
 a { color: var(--accent); }
 button, input, select, textarea { font: inherit; color: inherit; }
