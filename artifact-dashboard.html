@@ -583,7 +583,7 @@ function movesHero(L) {
   }
   return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.display_week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
     ${flagged.length ? `<div class="stack">${flagged.map(issueRow).join('')}</div>` : ''}
-    ${hasMoves ? movesList(lu) : ''}
+    ${hasMoves ? movesList(lu) + sourceCheckNote(lu) : ''}
     <div class="row">${sleeper}<a class="btn small" href="#start-sit">Compare options</a><span class="small muted">Fantasy GM never changes your lineup; you make the move in Sleeper.</span></div></section>`;
 }
 function briefingSummary() {
@@ -598,7 +598,7 @@ function briefingSummary() {
 }
 function sourcesNote(L) {
   const s = L.sources;
-  return `<p class="note">League data: ${esc(s.league_data.name)}, fetched ${esc(ago(s.league_data.fetched?.rosters))}. Projections: ${esc(s.projections.name)}, ${esc(ago(s.projections.fetched_at))}. Kickoffs: ${esc(s.kickoffs.name)}${s.kickoffs.known ? '' : ' (unavailable, so game locks may be missing)'}. Player database refreshed ${esc(ago(s.players.fetched_at))}.</p>
+  return `<p class="note">League data: ${esc(s.league_data.name)}, fetched ${esc(ago(s.league_data.fetched?.rosters))}. Projections: ${s.projections_espn?.used ? `average of ${esc(s.projections.name)}, ${esc(ago(s.projections.fetched_at))}, and ${esc(s.projections_espn.name)}, ${esc(ago(s.projections_espn.fetched_at))}` : `${esc(s.projections.name)}, ${esc(ago(s.projections.fetched_at))}`}. Kickoffs: ${esc(s.kickoffs.name)}${s.kickoffs.known ? '' : ' (unavailable, so game locks may be missing)'}. Player database refreshed ${esc(ago(s.players.fetched_at))}.</p>
   ${s.lines ? `<p class="note">Context (not part of projections): ${[['lines', 'betting lines'], ['weather', 'weather'], ['practice', 'practice reports'], ['news', 'news'], ['expected_points', 'expected points'], ['market', 'trade values']].map(([k, l]) => `${l} ${esc(ago(s[k]?.fetched_at))}`).join(' · ')}. Sources: ${[s.lines, s.weather, s.practice, s.news, s.expected_points, s.market].map(x => esc(x.name)).join('; ')}.</p>` : ''}`;
 }
 function viewAll() {
@@ -642,6 +642,12 @@ function compareContextRows(A, B) {
   return [['Betting line', line], ['Weather at kickoff', wx], ['Practice report', pr], ['Expected points', xp], ['Snap share (earlier → last 2)', sn], ['Trade value (FantasyCalc)', mv], ['Latest news', nw]]
     .map(([l, f]) => `<tr><td class="muted">${l}</td><td>${f(A)}</td><td>${f(B)}</td></tr>`).join('');
 }
+// Do both projection sources, taken alone, prefer the recommended lineup?
+function sourceCheckNote(lu) {
+  const c = lu.source_check;
+  if (!c) return '';
+  return `<div class="small"><span class="tag ${c.agree ? 'good' : 'warn'}">${c.agree ? 'Both sources agree' : 'Sources split'}</span> On its own, Sleeper puts this lineup at ${sfx(c.sleeper)} pts vs your current one and ESPN at ${sfx(c.espn)}.${c.agree ? '' : ' Treat it as a toss-up.'}</div>`;
+}
 function viewStartSit() {
   const L = S.league[S.leagueId];
   if (!L) return sectionErr(`league:${S.leagueId}`) + loading('lineups');
@@ -656,13 +662,14 @@ function viewStartSit() {
   ${lu.issues.length ? `<div class="stack">${lu.issues.map(i => `<div class="banner ${i.severity === 'critical' ? 'err' : i.severity === 'important' ? 'warnb' : ''} small"><span class="sev ${i.severity}">${i.severity}</span> ${esc(i.text)}</div>`).join('')}</div>` : ''}
   <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b class="${lu.gain < 0.05 ? 'good' : ''}">${lu.gain < 0.05 ? 'Set' : sfx(lu.gain)}</b><em>${(lu.moves || []).length} slot change${(lu.moves || []).length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
   ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
-    <p class="note">${lu.gain >= 5 ? 'Clear edge on projections.' : 'Small edge; matchup context or news can reasonably override it.'} Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: Sleeper projections (unofficial), scored with your league settings.</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
+    <p class="note">${lu.gain >= 5 ? 'Clear edge on projections.' : 'Small edge; matchup context or news can reasonably override it.'} Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: ${L.sources.projections_espn?.used ? 'average of Sleeper and ESPN projections' : 'Sleeper projections'} (unofficial), scored with your league settings.</p>${sourceCheckNote(lu)}`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
   <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
     <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended (${esc(v)})</th><th class="n">Pts / proj</th></tr></thead><tbody>
     ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.game_status ? ` ${gameChip(c)}` : c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(c)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.game_status ? ` ${gameChip(r)}` : r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(r)}</td></tr>`; }).join('')}
     </tbody></table></div><div class="small muted">Recommended total: ${recTotal}. ${esc(lu.posture_note || '')}</div><p class="note">${esc(lu.variants.note)}</p></section>
   ${panel('Compare two players', `<div class="row"><select id="cmpA" aria-label="First player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpA ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select><span class="muted">vs</span><select id="cmpB" aria-label="Second player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpB ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select></div>
     ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Floor (p25)', 'floor'], ['Ceiling (p75)', 'ceiling'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}
+      <tr><td class="muted">Sleeper / ESPN</td>${[A, B].map(p => `<td>${p.proj_by ? `${fx(p.proj_by.sleeper)} / ${fx(p.proj_by.espn)}` : '—'}</td>`).join('')}</tr>
       <tr><td class="muted">Matchup</td><td>${esc(A.bye ? 'BYE' : A.opp || '—')}</td><td>${esc(B.bye ? 'BYE' : B.opp || '—')}</td></tr><tr><td class="muted">Status</td><td>${esc(A.inj || 'Healthy')}${A.locked ? ' · locked' : ''}</td><td>${esc(B.inj || 'Healthy')}${B.locked ? ' · locked' : ''}</td></tr><tr><td class="muted">Last 5</td><td>${(A.last || []).map(x => fx(x)).join(' · ')}</td><td>${(B.last || []).map(x => fx(x)).join(' · ')}</td></tr>${compareContextRows(A, B)}</tbody></table></div>
       <div class="small">${(A.proj ?? 0) === (B.proj ?? 0) ? 'Even on projections.' : `<b>${esc((A.proj ?? 0) > (B.proj ?? 0) ? A.name : B.name)}</b> projects ${fx(Math.abs((A.proj ?? 0) - (B.proj ?? 0)))} pts higher.`}</div>` : '<p class="small muted">Pick two players from your roster.</p>'}`)}`;
 }

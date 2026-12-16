@@ -4,6 +4,8 @@ import { kvGet, blobGet, snapshotsForLeague, getSettings, activeLeagues } from '
 import { fantasyPoints, optimizeLineup, starterSlots, eligible, scoringFormat, percentile, mean, stdev, r1, slotLabel } from './scoring.js';
 import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
+import { blendProjection } from './projections.js';
+import { minutesSince } from './time.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -23,7 +25,7 @@ export async function loadShared(env) {
   const [state, settings, players] = await Promise.all([kvGet(env, 'nfl_state'), getSettings(env), blobGet(env, 'players', {})]);
   const me = env.USER?.sleeper_user || null; // whose team "my roster" means
   const sc = seasonContext(state);
-  const [proj, games, schedule, usage, trending, wx, news, practice, xfp] = await Promise.all([
+  const [proj, games, schedule, usage, trending, wx, news, practice, xfp, espnProj] = await Promise.all([
     sc.week ? blobGet(env, `proj:${sc.season}:${sc.week}`, {}) : {},
     sc.week ? kvGet(env, `games:${sc.season}:${sc.week}`, []) : [],
     kvGet(env, `schedule:${sc.season}`, []),
@@ -33,9 +35,11 @@ export async function loadShared(env) {
     blobGet(env, 'news', {}),
     sc.week ? kvGet(env, `practice:${sc.season}:${sc.week}`, {}) : {},
     blobGet(env, `xfp:${sc.season}`, {}),
+    sc.week ? blobGet(env, `proj_espn:${sc.season}:${sc.week}`, {}) : {},
   ]);
   const meta = {
     proj: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj:${sc.season}:${sc.week}`).first(),
+    espnProj: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj_espn:${sc.season}:${sc.week}`).first(),
     players: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('players').first(),
     games: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`games:${sc.season}:${sc.week}`).first(),
   };
@@ -45,7 +49,9 @@ export async function loadShared(env) {
     practice: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`practice:${sc.season}:${sc.week}`).first(),
     xfp: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`xfp:${sc.season}`).first(),
   };
-  return { state, sc, settings, players, me, proj: proj || {}, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
+  // A second source that stopped updating is worse than none: ignore it after a day.
+  const espnFresh = !!meta.espnProj && minutesSince(meta.espnProj.updated_at) < 24 * 60;
+  return { state, sc, settings, players, me, proj: proj || {}, espnProj: (espnFresh && espnProj) || {}, espnFresh, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
     wx: wx || {}, news: news || {}, practice: practice || {}, xfp: xfp || {}, meta };
 }
 
@@ -147,7 +153,8 @@ export async function buildContext(env, leagueId, shared) {
     const g = team ? teamGame[team] : null;
     const bye = scheduleKnown && team ? !teamsPlaying.has(team) : false;
     const locked = !!(g && (g.state !== 'pre' || (g.kickoff && Date.parse(g.kickoff) <= now)));
-    let projPts = pr?.s ? fantasyPoints(pr.s, scoring, primary, { actual: false }) : null;
+    const blend = blendProjection(pr?.s, shared.espnProj?.[pid], scoring, primary);
+    let projPts = blend.proj;
     const out = OUT_STATUSES.has(inj) || (!team && primary !== 'DEF');
     if (projPts !== null && (bye || out)) projPts = 0;
     const log = ptsLog[pid] || [];
@@ -159,6 +166,8 @@ export async function buildContext(env, leagueId, shared) {
       id: pid, name: p.n || pr?.n || pid, pos, primary, team, inj, inj_body: p.ib || null, inj_notes: p.in || null,
       age: p.age ?? null, exp: p.exp ?? null, depth: p.dc ?? null, news_updated: p.nu ?? null,
       proj: projPts === null ? null : r1(projPts), has_proj: projPts !== null,
+      // What each source says on its own (proj is their average when both have one).
+      proj_by: projPts === null || bye || out ? null : { sleeper: r1(blend.sleeper), espn: r1(blend.espn) },
       // No projection (Sleeper sometimes publishes an empty stub row, e.g. for a Questionable
       // player): fall back to the recent per-game average rather than treating the player as 0.
       value: projPts ?? (bye || out ? 0 : (avg ?? 0)),
@@ -214,7 +223,7 @@ export function card(ctx, pid) {
   const p = ctx.pinfo(pid);
   if (!p) return null;
   return { id: p.id, name: p.name, pos: p.primary, team: p.team, inj: p.inj, proj: p.proj, avg: p.avg, floor: p.floor, ceiling: p.ceiling,
-    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, value_source: p.value_source, games: p.games,
+    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, proj_by: p.proj_by, value_source: p.value_source, games: p.games,
     actual: p.actual, game_status: p.game_status,
     implied: p.implied, spread: p.spread, total: p.total, wx: p.wx, practice: p.practice, xfp: p.xfp, snap_trend: p.snap_trend,
     news: p.news ? { headline: p.news.headline, published: p.news.published, link: p.news.link } : null,
@@ -242,6 +251,9 @@ export function lineupAnalysis(ctx, opponentProjected) {
       if (!p.has_proj) issues.push({ type: 'noproj', severity: 'info', slot, player: pid, text: `No projection available for ${p.name}${p.value_source === 'recent_avg' ? ` (using recent average, ${p.avg})` : ''}` });
     }
   });
+  // Would each projection source, on its own, also prefer the recommended lineup over the current one?
+  const bySource = (ids, src) => ids.reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p ? p.proj_by?.[src] ?? p.value : 0); }, 0);
+  const sourceCheck = opt.gain >= 0.05 && ctx.shared.espnFresh ? Object.fromEntries(['sleeper', 'espn'].map(s => [s, r1(bySource(opt.optimal, s) - bySource(opt.current, s))])) : null;
   const margin = opponentProjected != null ? r1(opt.optimal_total - opponentProjected) : null;
   let posture = null;
   if (margin != null) {
@@ -254,6 +266,7 @@ export function lineupAnalysis(ctx, opponentProjected) {
     bench: activePool(r).filter(pid => !opt.optimal.includes(pid)).map(pid => card(ctx, pid)).sort((a, b) => (b.proj ?? -1) - (a.proj ?? -1)),
     ir: (r.reserve || []).map(pid => card(ctx, pid)), taxi: (r.taxi || []).map(pid => card(ctx, pid)),
     current_total: opt.current_total, optimal_total: opt.optimal_total, gain: opt.gain,
+    source_check: sourceCheck ? { ...sourceCheck, agree: sourceCheck.sleeper > 0 && sourceCheck.espn > 0 } : null,
     changes: opt.changes.map(c => ({ start: card(ctx, c.start), bench: c.bench ? card(ctx, c.bench) : null, gain: c.gain })),
     moves: opt.moves.map(m => ({ slot: slotLabel(m.slot), raw_slot: m.slot, index: m.index, out: m.out ? card(ctx, m.out) : null, in: m.in ? card(ctx, m.in) : null, moved: m.moved, gain: m.gain })),
     // The lineup must be set before the FIRST kickoff among every player the changes touch.
@@ -302,7 +315,7 @@ export function matchupInfo(ctx) {
     my_projected: projOf(mine.starters), opp_projected: projOf(opp?.starters),
     my_remaining_projection: remainingOf(mine.starters), opp_remaining_projection: remainingOf(opp?.starters),
     opp_starters: (opp?.starters || []).map(pid => (pid === '0' ? null : card(ctx, pid))),
-    note: 'Projected totals add Sleeper\'s weekly projections (unofficial endpoint) scored with your league settings. Points already scored come from Sleeper matchups.',
+    note: 'Projected totals average Sleeper\'s and ESPN\'s weekly projections (unofficial endpoints), scored with your league settings. Points already scored come from Sleeper matchups.',
   };
 }
 
@@ -657,6 +670,7 @@ export async function leagueDashboard(env, leagueId, shared) {
     sources: {
       league_data: { ...SOURCES.sleeper, fetched },
       projections: { ...SOURCES.sleeper_proj, fetched_at: ctx.shared.meta.proj?.updated_at || null },
+      projections_espn: { ...SOURCES.espn_proj, fetched_at: ctx.shared.meta.espnProj?.updated_at || null, used: ctx.shared.espnFresh },
       players: { ...SOURCES.sleeper, fetched_at: ctx.shared.meta.players?.updated_at || null },
       kickoffs: { ...SOURCES.espn_scoreboard, fetched_at: ctx.shared.meta.games?.updated_at || null, known: ctx.scheduleKnown },
       lines: { ...SOURCES.espn_odds, fetched_at: ctx.shared.meta.games?.updated_at || null },

@@ -8,6 +8,7 @@ import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
 import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
+import { blendProjection, espnStatLine } from '../src/projections.js';
 
 installFetch();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
@@ -227,7 +228,15 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const escalated = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
   const target = L2.rosters[6].starters.find(pid => pid !== escalated && !LOCKED_TEAMS.includes(players[pid].team) && players[pid].position !== 'DEF' && players[pid].position !== 'K');
   players[target].injury_status = 'Questionable';
+  const espnDue = () => env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
   net.projStub.add(target);
+  await call('gm_refresh', { league_id: 'L2' });
+  {
+    const lu = (await call('gm_league', { league_id: 'L2' })).lineup;
+    const p = [...lu.current, ...lu.optimal, ...lu.bench].find(x => x?.id === target);
+    check('ESPN fills in when Sleeper has no projection', p.proj > 0 && p.value_source === 'projection' && p.proj_by.sleeper === null && p.proj_by.espn === p.proj, JSON.stringify(p.proj_by));
+  }
+  net.espnDrop.add(target); await espnDue(); // now neither source has him
   await call('gm_refresh', { league_id: 'L2' });
   const lu2 = (await call('gm_league', { league_id: 'L2' })).lineup;
   const c = [...lu2.current, ...lu2.optimal, ...lu2.bench].find(p => p?.id === target);
@@ -241,8 +250,47 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   await call('gm_refresh', { league_id: 'L2' });
   const qNear = await qAlerts();
   check('Questionable starter <24h before kickoff alerts as important', qNear.length === 1 && qNear[0].severity === 'important' && qNear[0].category === 'injury', qNear[0]?.title);
-  net.kickoffHours = 72; net.projStub.delete(target); players[target].injury_status = null;
+  net.kickoffHours = 72; net.projStub.delete(target); net.espnDrop.delete(target); await espnDue(); players[target].injury_status = null;
   await call('gm_refresh', { league_id: 'L2' });
+}
+
+// ---- Two projection sources blended ----
+{
+  const ppr = { pass_yd: 0.04, rec: 1, rec_yd: 0.1, rec_td: 6, fgm_0_19: 3, fgm_20_29: 3, fgm_30_39: 3, fgm_50p: 5, xpm: 1, pts_allow_7_13: 4, pts_allow_14_20: 1, pts_allow_21_27: 0, pts_allow_35p: -4, sack: 1, def_td: 6, bonus_rec_te: 0.5, bonus_rec_yd_100: 3 };
+  const b = blendProjection({ rec: 5, rec_yd: 50 }, { rec: 7, rec_yd: 70 }, ppr, 'WR');
+  check('blend is the plain average of the two league-scored projections', b.sleeper === 10 && b.espn === 14 && b.proj === 12, JSON.stringify(b));
+  check('blend uses the only source available, or none', blendProjection(null, { rec: 7 }, ppr, 'WR').proj === 7 && blendProjection({ rec: 5 }, null, ppr, 'WR').proj === 5 && blendProjection(null, null, ppr, 'WR').proj === null);
+  check('stats ESPN lacks come from Sleeper; TE premium is re-derived from ESPN receptions', blendProjection({ rec: 4, bonus_rec_te: 4, bonus_rec_yd_100: 0.1 }, { rec: 6 }, ppr, 'TE').espn === 9.3);
+  check('kicker: ESPN under-40 bucket is not double counted with Sleeper distances', blendProjection({ fgm_20_29: 0.5, fgm_30_39: 0.5, fgm_50p: 0.2, xpm: 2 }, espnStatLine({ 80: 1, 74: 0.2, 86: 2 }, 'K'), ppr, 'K').espn === 6);
+  const d = espnStatLine({ 89: 0, 91: 0.2, 92: 0.2, 121: 0.2, 122: 0.2, 124: 0.1, 125: 0.1, 99: 3, 103: 0.1, 104: 0.1 }, 'DEF');
+  check('defense: ESPN tiers map to Sleeper tiers', Math.abs(d.pts_allow_14_20 - 0.35) < 1e-9 && Math.abs(d.pts_allow_21_27 - 0.25) < 1e-9 && d.pts_allow_35p === 0.2 && d.def_td === 0.2 && d.sack === 3);
+  check('ESPN empty stat line means no projection, not zero', espnStatLine({}, 'WR') === null);
+
+  // End to end: ESPN disagrees about two of my players (one known only by name).
+  const find = (lu, id) => [...lu.current, ...lu.optimal, ...lu.bench].find(p => p?.id === id);
+  const before = (await call('gm_league', { league_id: 'L1' })).lineup;
+  const base = find(before, MY.benchRb);
+  check('matching sources change nothing and are both shown', base.proj_by.sleeper === base.proj && base.proj_by.espn === base.proj, JSON.stringify(base.proj_by));
+  net.espnScale[MY.benchRb] = 0.2; net.espnUnknown.add(MY.benchRb);
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
+  await call('gm_refresh', { league_id: 'L1' });
+  const L = await call('gm_league', { league_id: 'L1' }), rb = find(L.lineup, MY.benchRb);
+  check('a player missing from the ID map is matched by name, position and team', rb.proj_by.espn != null && rb.proj_by.espn < base.proj_by.espn);
+  check('projection is the average of both sources', Math.abs(rb.proj - (rb.proj_by.sleeper + rb.proj_by.espn) / 2) <= 0.11, `${rb.proj} from ${JSON.stringify(rb.proj_by)}`);
+  check('lineup reports whether each source alone prefers it', L.lineup.source_check && L.lineup.source_check.agree === (L.lineup.source_check.sleeper > 0 && L.lineup.source_check.espn > 0), JSON.stringify(L.lineup.source_check));
+  check('both projection sources are credited with timestamps', L.sources.projections_espn.used && L.sources.projections_espn.fetched_at && /ESPN/.test(L.sources.projections_espn.name));
+  // An ESPN outage keeps the last copy; a copy over a day old is ignored.
+  net.fail.add('lm-api-reads');
+  await env.DB.prepare("UPDATE kv SET updated_at = ? WHERE k LIKE 'proj_espn:%'").bind(new Date(Date.now() - 2 * 3600e3).toISOString()).run();
+  const r = await call('gm_refresh', { league_id: 'L1' });
+  const kept = find((await call('gm_league', { league_id: 'L1' })).lineup, MY.benchRb);
+  check('ESPN outage: reported, last copy still used', r.failed.some(f => f.step === 'espn_projections') && kept.proj === rb.proj);
+  await env.DB.prepare("UPDATE kv SET updated_at = ? WHERE k LIKE 'proj_espn:%'").bind(new Date(Date.now() - 25 * 3600e3).toISOString()).run();
+  const old = await call('gm_league', { league_id: 'L1' });
+  check('ESPN copy over a day old is ignored', find(old.lineup, MY.benchRb).proj === base.proj && !old.sources.projections_espn.used && old.lineup.source_check === null);
+  net.fail.clear(); delete net.espnScale[MY.benchRb]; net.espnUnknown.clear();
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
+  await call('gm_refresh', { league_id: 'L1' });
 }
 
 // ---- Manual refresh retrieves updates (acceptance 6) ----

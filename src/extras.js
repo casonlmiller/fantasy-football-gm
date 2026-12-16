@@ -5,6 +5,7 @@
 import { extraFeeds, parseCsv } from './sources.js';
 import { kvGet, kvPut, kvMeta, blobGet, blobPut, snapshotGet, allActiveLeagues } from './store.js';
 import { minutesSince, nowIso } from './time.js';
+import { parseEspnProjections } from './projections.js';
 
 const STATES = { AL: 'Alabama', AZ: 'Arizona', CA: 'California', CO: 'Colorado', FL: 'Florida', GA: 'Georgia', IL: 'Illinois', IN: 'Indiana', LA: 'Louisiana', MA: 'Massachusetts', MD: 'Maryland', MI: 'Michigan', MN: 'Minnesota', MO: 'Missouri', NC: 'North Carolina', NJ: 'New Jersey', NV: 'Nevada', NY: 'New York', OH: 'Ohio', PA: 'Pennsylvania', TN: 'Tennessee', TX: 'Texas', WA: 'Washington', WI: 'Wisconsin', DC: 'District of Columbia' };
 const fresh = async (env, k, minutes) => { const m = await kvMeta(env, k); return m && minutesSince(m.updated_at) < minutes; };
@@ -78,18 +79,30 @@ export async function syncNews(env) {
   return { articles: (data?.articles || []).length, linked: tagged };
 }
 
-// ---------- Player ID map (gsis -> Sleeper), daily ----------
-async function idMap(env) {
-  const cached = await blobGet(env, 'idmap', null);
-  if (cached && await fresh(env, 'idmap', 23 * 60)) return cached;
+// ---------- Player ID maps (gsis and ESPN -> Sleeper), daily ----------
+async function idMaps(env) {
+  const cached = await blobGet(env, 'idmaps', null);
+  if (cached && await fresh(env, 'idmaps', 23 * 60)) return cached;
   try {
     const rows = parseCsv(await extraFeeds.idMap());
-    const map = {};
-    for (const r of rows) if (r.gsis_id && r.sleeper_id) map[r.gsis_id] = r.sleeper_id;
-    if (Object.keys(map).length < 500) throw new Error('ID map looked incomplete');
-    await blobPut(env, 'idmap', map);
-    return map;
+    const maps = { gsis: {}, espn: {} };
+    for (const r of rows) if (r.sleeper_id) { if (r.gsis_id) maps.gsis[r.gsis_id] = r.sleeper_id; if (r.espn_id) maps.espn[r.espn_id] = r.sleeper_id; }
+    if (Object.keys(maps.gsis).length < 500) throw new Error('ID map looked incomplete');
+    await blobPut(env, 'idmaps', maps);
+    return maps;
   } catch (e) { if (cached) return cached; throw e; }
+}
+
+// ---------- ESPN weekly projections (second source, blended with Sleeper's) ----------
+export async function syncEspnProjections(env, sc) {
+  if (!sc.week || sc.mode !== 'regular') return { skipped: 'regular season only' };
+  const key = `proj_espn:${sc.season}:${sc.week}`;
+  if (await fresh(env, key, 55)) return { skipped: 'fresh' };
+  const maps = await idMaps(env).catch(() => null); // without the map, names still match most players
+  const { out, unmatched } = parseEspnProjections(await extraFeeds.espnProjections(sc.season, sc.week), sc.week, await blobGet(env, 'players', {}), maps?.espn);
+  if (Object.keys(out).length < 100) throw new Error(`ESPN returned too few projections (${Object.keys(out).length}); kept the previous copy.`);
+  await blobPut(env, key, out);
+  return { projections: Object.keys(out).length, unmatched };
 }
 
 // ---------- Official injury / practice reports (nflverse), every 3 h ----------
@@ -97,7 +110,7 @@ export async function syncPractice(env, sc) {
   if (!sc.week) return { skipped: 'no active week' };
   const key = `practice:${sc.season}:${sc.week}`;
   if (await fresh(env, key, 170)) return { skipped: 'fresh' };
-  const map = await idMap(env);
+  const map = (await idMaps(env)).gsis;
   const rows = parseCsv(await extraFeeds.injuries(sc.season)).filter(r => +r.week === sc.week && r.season_type === 'REG');
   const out = {};
   for (const r of rows) {
@@ -113,7 +126,7 @@ export async function syncExpected(env, sc) {
   if (!sc.week || sc.week <= 1) return { skipped: 'no completed weeks' };
   const key = `xfp:${sc.season}`;
   if (await fresh(env, key, 20 * 60)) return { skipped: 'fresh' };
-  const map = await idMap(env);
+  const map = (await idMaps(env)).gsis;
   const rows = parseCsv(await extraFeeds.expectedPoints(sc.season));
   const last = sc.week - 1, from = Math.max(1, last - 3); // last four completed weeks
   const acc = {};

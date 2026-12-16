@@ -22,6 +22,11 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Finalized = up to `settings.last_scored_leg` (and never the week in progress). Teams with `matchup_id: null` (playoff bye, eliminated) are skipped.
 - Cache kv `zs:<season league id>`: a complete season is fetched once; the current season's newest week is re-read every 6 h until a later week is scored.
 
+## Projections (since 2026-12-15, `src/projections.js`)
+- `proj` = average of Sleeper's and ESPN's weekly projections in league scoring; one source alone when the other has none. `proj_by` on every card has each source's number; `lineup.source_check` says whether each source alone prefers the recommended lineup.
+- ESPN comes from `lm-api-reads.fantasy.espn.com` (`kona_player_info`, filter in the `x-fantasy-filter` header), kv `proj_espn:<season>:<week>`, joined through the DynastyProcess ID map (`idmaps` kv) because Sleeper's own `espn_id` is mostly missing. Ignored when over a day old.
+- `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
+
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
 - Betting lines + projected team points from the ESPN scoreboard (`parseOdds` in `src/sources.js`; ESPN drops a line after the game, so the last one seen is kept).
 - Kickoff weather for outdoor games from Open-Meteo (venue city geocoded once, cached as `geo:` kv).
@@ -29,7 +34,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - ESPN news headlines, linked by ESPN athlete id and kept only when the story names the player.
 - Expected fantasy points (ffopportunity, last 4 completed weeks) and snap-share trend (from Sleeper usage).
 - FantasyCalc trade values per league format (dynasty/redraft, QBs, teams, PPR). FantasyCalc lists no draft picks, so picks are still unvalued.
-- All of it is context only: projections and the optimizer are unchanged. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
+- All of it is context only: it never changes projections or the optimizer. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
 
 ## Architecture
 - **Backend:** a Cloudflare Worker (`src/`). D1 for storage. A cron runs every 15 minutes (`tick` decides what is due). Email goes through Resend.

@@ -39,7 +39,7 @@ function candidateFromAction(ctx, a, sourceAt) {
   const base = { league_id: ctx.leagueId, league_name: ctx.league.name, category: a.category, severity: a.severity };
   const p = a.player ? ctx.pinfo(a.player) : null;
   const link = sleeperLeagueUrl(ctx.leagueId);
-  const source = { name: a.category === 'lineup' && a.kind === 'optimize' ? SOURCES.sleeper_proj.name : SOURCES.sleeper.name, at: sourceAt };
+  const source = { name: a.category === 'lineup' && a.kind === 'optimize' ? `${SOURCES.sleeper_proj.name}; ${SOURCES.espn_proj.name}` : SOURCES.sleeper.name, at: sourceAt };
   if (['out', 'bye', 'empty', 'risk'].includes(a.kind)) {
     const status = a.kind === 'bye' ? 'BYE' : a.kind === 'empty' ? 'EMPTY' : (p?.inj || 'Out');
     return { ...base, dedupe_key: `starter:${ctx.leagueId}:${ctx.week}:${a.player || a.title}`, fingerprint: status,

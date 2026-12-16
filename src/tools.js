@@ -47,7 +47,7 @@ export const TOOLS = [
       const log = await env.DB.prepare('SELECT job, trigger, started_at, finished_at, ok, detail FROM refresh_log WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC LIMIT 12').bind(uid).all();
       const counts = await env.DB.prepare("SELECT severity, COUNT(*) AS n FROM alerts WHERE user_id = ? AND status IN ('new','read') AND simulated = 0 GROUP BY severity").bind(uid).all();
       const deliveries = await env.DB.prepare('SELECT channel, kind, attempted_at, ok, detail FROM deliveries WHERE user_id = ? ORDER BY id DESC LIMIT 8').bind(uid).all();
-      const fresh = await env.DB.prepare("SELECT k, updated_at FROM kv WHERE k IN ('players','nfl_state','trending_add') OR k LIKE 'proj:%' OR k LIKE 'games:%' OR k LIKE 'job:%' ORDER BY k").all();
+      const fresh = await env.DB.prepare("SELECT k, updated_at FROM kv WHERE k IN ('players','nfl_state','trending_add') OR k LIKE 'proj:%' OR k LIKE 'proj_espn:%' OR k LIKE 'games:%' OR k LIKE 'job:%' ORDER BY k").all();
       return {
         configured: !!(settings.username && user), user, settings, leagues, nfl_state: state,
         me: { id: uid, name: env.USER?.name || 'Owner', is_admin: !!env.USER?.is_admin }, is_admin: !!env.USER?.is_admin,
@@ -119,7 +119,7 @@ export const TOOLS = [
         const i = c.pinfo(player_id); const rid = c.owner[player_id]; const r = c.rosters.find(x => x.roster_id === rid);
         const log = (await blobGet(env, `pts:${l.league_id}`, {}))[player_id] || [];
         per.push({ league: c.league.name, league_id: c.leagueId, format: c.formatTags, ownership: rid === undefined ? 'available' : r === c.myRoster ? 'mine' : `rostered by ${c.teamName(r)}`,
-          proj: i.proj, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye,
+          proj: i.proj, proj_by: i.proj_by, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye,
           actual: i.actual, game_status: i.game_status, implied: i.implied, spread: i.spread, total: i.total, wx: i.wx, market: i.market, flags: i.flags });
       }
       const team = p?.t;
@@ -131,8 +131,8 @@ export const TOOLS = [
         age: p?.age, years_exp: p?.exp, depth_chart_order: p?.dc, news_updated: p?.nu ? new Date(p.nu).toISOString() : null,
         usage: shared.usage[player_id] || [], upcoming: sched, bye_week: byeWeek, leagues: per,
         news: shared.news[player_id] || [], practice: shared.practice[player_id] || null, expected: shared.xfp[player_id] || null,
-        notes: 'Projections and weekly stats come from Sleeper\'s unofficial endpoints, scored with each league\'s settings. Headlines are from ESPN; practice reports from the official NFL injury report (via nflverse); expected points from the ffopportunity model (PPR, last four weeks); market value from FantasyCalc. These are context, not part of the projection.',
-        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched, SOURCES.espn_news, SOURCES.nflverse_injuries, SOURCES.ffopportunity, SOURCES.espn_odds, SOURCES.open_meteo, SOURCES.fantasycalc] };
+        notes: 'Projections average Sleeper\'s and ESPN\'s (one source when the other has none); weekly stats come from Sleeper. All are unofficial endpoints, scored with each league\'s settings. Headlines are from ESPN; practice reports from the official NFL injury report (via nflverse); expected points from the ffopportunity model (PPR, last four weeks); market value from FantasyCalc. These are context, not part of the projection.',
+        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.espn_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched, SOURCES.espn_news, SOURCES.nflverse_injuries, SOURCES.ffopportunity, SOURCES.espn_odds, SOURCES.open_meteo, SOURCES.fantasycalc] };
     } },
   { name: 'gm_zero_starters', description: 'Every starting-lineup player who scored exactly 0 or below in a finalized week of one league (all teams): week, team, player, slot, points, plus totals per team and repeat offenders. Pick a past season (followed through Sleeper\'s linked previous leagues) or "all".', inputSchema: S({ league_id: str('Sleeper league id (current season)'), season: str('Season year, e.g. "2025", or "all"; defaults to the current season') }, ['league_id']), annotations: READ,
     run: async (env, { league_id, season }) => {
