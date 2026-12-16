@@ -6,7 +6,7 @@ import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
-import { trackRecord, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
+import { trackRecord, likelyRange, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
 import { gamePlan, planText } from './gameplan.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
@@ -162,7 +162,6 @@ export async function buildContext(env, leagueId, shared) {
     const log = ptsLog[pid] || [];
     const played = log.filter(x => x && x.g).map(x => x.p);
     const recent = played.slice(-6);
-    const sorted = played.slice(-10).sort((a, b) => a - b);
     const avg = recent.length ? r1(mean(recent)) : null;
     const info = {
       id: pid, name: p.n || pr?.n || pid, pos, primary, team, inj, inj_body: p.ib || null, inj_notes: p.in || null,
@@ -184,8 +183,8 @@ export async function buildContext(env, leagueId, shared) {
       ...gameContext(pid, primary, team, g, bye, usage[pid]),
       market: marketValues[pid] ? { value: marketValues[pid].v, rank: marketValues[pid].rank, pos_rank: marketValues[pid].pos_rank, trend: marketValues[pid].trend } : null,
       games: played.length, avg, ros: avg ?? (projPts ?? 0),
-      floor: sorted.length >= 3 ? r1(percentile(sorted, 0.25)) : null,
-      ceiling: sorted.length >= 3 ? r1(percentile(sorted, 0.75)) : null,
+      // Likely range around the projection: half of actual scores land inside (calibration.js).
+      floor: likelyRange(primary, projPts)?.[0] ?? null, ceiling: likelyRange(primary, projPts)?.[1] ?? null,
       last: log.slice(-5).map(x => (x ? (x.g ? x.p : null) : null)),
       owner_roster_id: owner[pid] ?? null,
       usage: usage[pid] || null,
@@ -216,9 +215,6 @@ export function lineupFor(ctx, roster, valueKey = 'value', poolOverride) {
 function valueOf(p, key) {
   if (key === 'value') return p.value;
   if (key === 'ros') return p.out && p.inj === 'IR' ? 0 : p.ros;
-  const usable = p.has_proj || p.value_source === 'recent_avg';
-  if (key === 'floor') return usable ? (p.floor ?? p.value * 0.7) * (p.value ? 1 : 0) : 0;
-  if (key === 'ceiling') return usable ? (p.ceiling ?? p.value * 1.3) * (p.value ? 1 : 0) : 0;
   return 0;
 }
 
@@ -233,14 +229,11 @@ export function card(ctx, pid) {
     market: p.market?.value ?? null, flags: p.flags };
 }
 
-/** Lineup analysis for my team (current vs optimal + safe/upside variants). */
+/** Lineup analysis for my team (current vs optimal). */
 export function lineupAnalysis(ctx, opponentProjected) {
   const r = ctx.myRoster;
   if (!r || !ctx.week) return null;
   const opt = lineupFor(ctx, r, 'value');
-  const safe = lineupFor(ctx, r, 'floor');
-  const upside = lineupFor(ctx, r, 'ceiling');
-  const sumBy = (ids, k) => r1(ids.reduce((t, pid) => t + (pid && pid !== '0' ? (ctx.pinfo(pid)?.[k] ?? 0) : 0), 0));
   const issues = [];
   ctx.slots.forEach((slot, i) => {
     const pid = opt.current[i];
@@ -278,15 +271,10 @@ export function lineupAnalysis(ctx, opponentProjected) {
     act_by: opt.moves.flatMap(m => [m.out, m.in]).filter(Boolean).map(pid => ctx.pinfo(pid)).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort()[0] || null,
     locked: opt.locked, issues,
     game_plan: gamePlan({ slots: ctx.slots, optimal: opt.optimal, pool: activePool(r), pinfo: ctx.pinfo }),
-    variants: {
-      safe: { starters: safe.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), floor_total: sumBy(safe.optimal, 'floor'), proj_total: sumBy(safe.optimal, 'proj') },
-      upside: { starters: upside.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), ceiling_total: sumBy(upside.optimal, 'ceiling'), proj_total: sumBy(upside.optimal, 'proj') },
-      note: 'Floor/ceiling = 25th/75th percentile of each player\'s own weekly scores this season (min. 3 games), in your league\'s scoring. This describes past variance; it is not a win-probability model.',
-    },
     posture, projected_margin: margin,
-    posture_note: posture === 'underdog' ? 'Projected to lose by 10+: the upside lineup raises your ceiling, at the cost of a lower floor.'
-      : posture === 'favored' ? 'Projected to win by 10+: favour the safe lineup when choices are close.'
-      : posture === 'close' ? 'Close matchup: start the highest projection; use floor/ceiling only to break near-ties.' : null,
+    posture_note: posture === 'underdog' ? 'Projected to lose by 10+. Still start the highest projections: in backtests, chasing upside did not produce more big weeks or wins.'
+      : posture === 'favored' ? 'Projected to win by 10+. Still start the highest projections: in backtests, "safe" lineups were not safer.'
+      : posture === 'close' ? 'Close matchup: start the highest projections.' : null,
   };
 }
 
@@ -600,7 +588,7 @@ export function strategy(ctx, odds, table, strength) {
   if (pct == null) { label = ctx.sc.mode === 'offseason' ? 'Offseason' : 'Early season'; advice.push('Not enough completed weeks for playoff odds; prioritise lineup quality and high-upside waiver adds.'); }
   else if (pct >= 70) { label = 'Contender'; advice.push('Prioritise starting-lineup quality; consolidate depth into stronger starters.'); }
   else if (pct >= 30) { label = 'Bubble'; advice.push('Prioritise immediate wins: maximise this week\'s projection and stream favourable matchups.'); }
-  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? 'Consider selling older producers for younger players and picks.' : 'Take on more variance: high-upside adds and lineups.'); }
+  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? 'Consider selling older producers for younger players and picks.' : 'Use waivers on players who could earn a bigger role; keep starting your highest projections.'); }
   if (depthRank <= Math.ceil(table.length / 3)) advice.push('Your bench is among the deepest in the league: look for 2-for-1 consolidation trades.');
   if (depthRank > table.length - Math.ceil(table.length / 3)) advice.push('Your bench is thin: prioritise waiver adds for injury insurance.');
   if (myStr?.weaknesses.length) advice.push(`Weakest starting group vs league median: ${myStr.weaknesses.join(', ')}.`);

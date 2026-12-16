@@ -10,7 +10,7 @@ import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
-import { trackRecord, TRACK_RECORD } from '../src/calibration.js';
+import { trackRecord, likelyRange, TRACK_RECORD } from '../src/calibration.js';
 
 installFetch();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
@@ -144,7 +144,9 @@ check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.benc
   check('expected points: unlucky player flagged', brb.xfp?.xfp === 12 && brb.xfp?.fp === 6 && brb.flags.some(f => f.text.startsWith('Unlucky')), JSON.stringify(brb.xfp));
   check('league sources list the new feeds', ['lines', 'weather', 'practice', 'news', 'expected_points', 'market'].every(k => d1.sources[k]?.name));
 }
-check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
+check('no safe/upside lineup is offered (they lost points in the backtest)', lu.variants === undefined && !/upside lineup|safe lineup/i.test(lu.posture_note || ''));
+check('likely range surrounds the projection', lu.optimal.filter(p => p?.proj >= 6).every(p => p.floor != null && p.floor < p.proj && p.ceiling > p.proj), JSON.stringify(lu.optimal.filter(Boolean).slice(0, 3).map(p => [p.floor, p.proj, p.ceiling])));
+check('likely range: none for tiny projections or untested positions', likelyRange('WR', 3) === null && likelyRange('LB', 12) === null && likelyRange('WR', null) === null && likelyRange('WR', 5)[0] >= 0);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
 

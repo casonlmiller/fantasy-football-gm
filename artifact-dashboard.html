@@ -290,7 +290,7 @@ const S = {
   status: null, statusAt: null, overview: null, league: {}, leagueId: null, alerts: null,
   waivers: {}, wPos: '', rosters: {}, trade: { partner: null, give: new Set(), get: new Set(), result: null }, finder: {},
   research: { q: '', results: null, profile: null, compare: null, scouting: null, leagueView: null },
-  ss: { variant: 'optimal', cmpA: '', cmpB: '' }, zeros: {}, zf: { season: '', team: '', phase: '', kind: '' }, alertFilter: 'open', busy: {}, errors: {}, chat: [], appearance: {},
+  ss: { cmpA: '', cmpB: '' }, zeros: {}, zf: { season: '', team: '', phase: '', kind: '' }, alertFilter: 'open', busy: {}, errors: {}, chat: [], appearance: {},
 };
 let watches = [];
 const $ = s => document.querySelector(s);
@@ -642,6 +642,7 @@ function compareContextRows(A, B) {
   return [['Betting line', line], ['Weather at kickoff', wx], ['Practice report', pr], ['Expected points', xp], ['Snap share (earlier → last 2)', sn], ['Trade value (FantasyCalc)', mv], ['Latest news', nw]]
     .map(([l, f]) => `<tr><td class="muted">${l}</td><td>${f(A)}</td><td>${f(B)}</td></tr>`).join('');
 }
+const rangeText = p => (p?.floor != null && p?.ceiling != null ? `${fx(p.floor)} – ${fx(p.ceiling)}` : '—');
 // How often the higher-projected player has actually won, for a pair of players (same rule as src/calibration.js).
 function trackFor(a, b, rec) {
   if (!a || !b || !rec || a.has_proj === false || b.has_proj === false || !(a.proj > 0) || !(b.proj > 0)) return null;
@@ -677,9 +678,7 @@ function viewStartSit() {
   if (!L) return sectionErr(`league:${S.leagueId}`) + loading('lineups');
   const lu = L.lineup;
   if (!lu) return '<p class="muted">No active week.</p>';
-  const v = S.ss.variant;
-  const rec = v === 'optimal' ? lu.optimal : lu.variants[v].starters;
-  const recTotal = v === 'optimal' ? `${fx(lu.optimal_total)} proj` : v === 'safe' ? `${fx(lu.variants.safe.floor_total)} floor · ${fx(lu.variants.safe.proj_total)} proj` : `${fx(lu.variants.upside.ceiling_total)} ceiling · ${fx(lu.variants.upside.proj_total)} proj`;
+  const rec = lu.optimal;
   const all = [...lu.current.filter(Boolean), ...lu.bench];
   const A = all.find(p => p.id === S.ss.cmpA), B = all.find(p => p.id === S.ss.cmpB);
   return `<div class="view-title"><h2>Start / Sit</h2><span class="muted small">${esc(L.league.name)} · week ${esc(L.season.week)}</span></div>
@@ -689,12 +688,13 @@ function viewStartSit() {
     ${trackLines(lu)}${sourceCheckNote(lu)}
     <p class="note">Each row shows what leaves and what enters that slot. Players with no projection use their recent average. Source: ${L.sources.projections_espn?.used ? 'average of Sleeper and ESPN projections' : 'Sleeper projections'} (unofficial), scored with your league settings. ${esc(lu.track_record?.note || '')}</p>`, deadlineChip(lu.act_by)) : panel('Recommended changes', '<p class="muted">Your current lineup is already the highest-projected legal lineup.</p>')}
   ${gamePlanPanel(lu)}
-  <section class="panel"><header><h3>Lineups</h3><div class="seg" role="group" aria-label="Recommended lineup type">${['optimal', 'safe', 'upside'].map(k => `<button data-variant="${k}" aria-pressed="${v === k}">${k === 'optimal' ? 'Max projection' : k === 'safe' ? 'Safe' : 'High upside'}</button>`).join('')}</div></header>
-    <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended (${esc(v)})</th><th class="n">Pts / proj</th></tr></thead><tbody>
+  <section class="panel"><header><h3>Lineups</h3></header>
+    <div class="scroll"><table><thead><tr><th>Slot</th><th>Current</th><th class="n">Pts / proj</th><th>Recommended</th><th class="n">Pts / proj</th></tr></thead><tbody>
     ${lu.slots.map((s, i) => { const c = lu.current[i], r = rec[i]; const diff = (c?.id || null) !== (r?.id || null); return `<tr${diff ? ' class="me"' : ''}><td><b>${esc(s)}</b></td><td>${c ? `${esc(c.name)} ${injPill(c.inj)}${c.bye ? ' <span class="inj out">BYE</span>' : ''}${c.game_status ? ` ${gameChip(c)}` : c.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(c)}</td><td>${r ? `${esc(r.name)} ${injPill(r.inj)}${r.game_status ? ` ${gameChip(r)}` : r.locked ? ' 🔒' : ''}` : '<span class="empty">Empty</span>'}</td><td class="n">${ptsCell(r)}</td></tr>`; }).join('')}
-    </tbody></table></div><div class="small muted">Recommended total: ${recTotal}. ${esc(lu.posture_note || '')}</div><p class="note">${esc(lu.variants.note)}</p></section>
+    </tbody></table></div><div class="small muted">Recommended total: ${fx(lu.optimal_total)} proj. ${esc(lu.posture_note || '')}</div></section>
   ${panel('Compare two players', `<div class="row"><select id="cmpA" aria-label="First player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpA ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select><span class="muted">vs</span><select id="cmpB" aria-label="Second player"><option value="">Choose player</option>${all.map(p => `<option value="${esc(p.id)}" ${p.id === S.ss.cmpB ? 'selected' : ''}>${esc(p.name)} (${esc(p.pos)})</option>`).join('')}</select></div>
-    ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Floor (p25)', 'floor'], ['Ceiling (p75)', 'ceiling'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}
+    ${A && B ? `<div class="scroll"><table><thead><tr><th></th><th>${esc(A.name)}</th><th>${esc(B.name)}</th></tr></thead><tbody>${[['Projection', 'proj'], ['Recent avg', 'avg'], ['Games', 'games']].map(([l, k]) => `<tr><td class="muted">${l}</td><td class="n" style="text-align:left">${fx(A[k], k === 'games' ? 0 : 1)}</td><td style="text-align:left">${fx(B[k], k === 'games' ? 0 : 1)}</td></tr>`).join('')}
+      <tr><td class="muted" title="Half of players with this projection score inside this range">Likely range</td>${[A, B].map(p => `<td>${rangeText(p)}</td>`).join('')}</tr>
       <tr><td class="muted">Sleeper / ESPN</td>${[A, B].map(p => `<td>${p.proj_by ? `${fx(p.proj_by.sleeper)} / ${fx(p.proj_by.espn)}` : '—'}</td>`).join('')}</tr>
       <tr><td class="muted">Matchup</td><td>${esc(A.bye ? 'BYE' : A.opp || '—')}</td><td>${esc(B.bye ? 'BYE' : B.opp || '—')}</td></tr><tr><td class="muted">Status</td><td>${esc(A.inj || 'Healthy')}${A.locked ? ' · locked' : ''}</td><td>${esc(B.inj || 'Healthy')}${B.locked ? ' · locked' : ''}</td></tr><tr><td class="muted">Last 5</td><td>${(A.last || []).map(x => fx(x)).join(' · ')}</td><td>${(B.last || []).map(x => fx(x)).join(' · ')}</td></tr>${compareContextRows(A, B)}</tbody></table></div>
       <div class="small">${(A.proj ?? 0) === (B.proj ?? 0) ? 'Even on projections.' : `<b>${esc((A.proj ?? 0) > (B.proj ?? 0) ? A.name : B.name)}</b> projects ${fx(Math.abs((A.proj ?? 0) - (B.proj ?? 0)))} pts higher.`}</div>${trackLine(trackFor(A, B, lu.track_record), ...((A.proj ?? 0) >= (B.proj ?? 0) ? [A, B] : [B, A]))}` : '<p class="small muted">Pick two players from your roster.</p>'}`)}`;
@@ -748,7 +748,7 @@ function viewResearch() {
   ${R.results ? panel('Results', R.results.length ? `<div class="stack">${R.results.map(r => `<div class="pc click" data-player="${esc(r.id)}" tabindex="0" role="button"><div class="slot"><span class="pos ${esc(r.pos)}">${esc(r.pos)}</span></div><div class="nm">${esc(r.name)} ${injPill(r.inj)}</div><div class="pts small">${esc(r.team || 'FA')}</div><div class="sub">${r.ownership.map(o => `<span class="tag ${o.status === 'mine' ? 'good' : o.status === 'available' ? '' : ''}">${esc(o.league)}: ${o.status === 'mine' ? 'yours' : o.status === 'available' ? 'available' : esc(o.team)}</span>`).join(' ')}</div></div>`).join('')}</div>` : '<p class="muted">No players match.</p>') : ''}
   ${sectionErr('profile')}
   ${p ? `<section class="panel"><header><h3>${esc(p.name)}</h3><span class="row"><span class="pos ${esc(p.pos)}">${esc(p.pos)}</span><span class="chip"><b>${esc(p.team || 'FA')}</b></span>${p.injury ? injPill(p.injury.status) : '<span class="tag good">Healthy</span>'}</span></header>
-    <div class="tiles"><div class="tile"><span>This week</span><b>${fx(lv?.proj)}</b><em>${esc(lv?.bye ? 'BYE' : lv?.opp || '')}</em></div><div class="tile"><span>Recent avg</span><b>${fx(lv?.avg)}</b><em>${lv?.games ?? 0} games</em></div><div class="tile"><span>Floor / ceiling</span><b>${fx(lv?.floor)} / ${fx(lv?.ceiling)}</b><em>p25 / p75</em></div><div class="tile"><span>Age · exp</span><b>${p.age ?? '—'} · ${p.years_exp ?? '—'}</b><em>depth chart #${p.depth_chart_order ?? '—'}</em></div></div>
+    <div class="tiles"><div class="tile"><span>This week</span><b>${fx(lv?.proj)}</b><em>${esc(lv?.bye ? 'BYE' : lv?.opp || '')}</em></div><div class="tile"><span>Recent avg</span><b>${fx(lv?.avg)}</b><em>${lv?.games ?? 0} games</em></div><div class="tile"><span>Likely range</span><b>${rangeText(lv)}</b><em>half of scores land here</em></div><div class="tile"><span>Age · exp</span><b>${p.age ?? '—'} · ${p.years_exp ?? '—'}</b><em>depth chart #${p.depth_chart_order ?? '—'}</em></div></div>
     ${p.injury ? `<div class="banner warnb small"><b>${esc(p.injury.status)}</b>${p.injury.body_part ? ` · ${esc(p.injury.body_part)}` : ''}${p.injury.notes ? ` · ${esc(p.injury.notes)}` : ''}. Sleeper news timestamp: ${esc(p.news_updated ? fmtTime(p.news_updated, { month: 'short', day: 'numeric' }) : '—')}</div>` : ''}
     ${p.practice ? `<div class="small"><b>Practice report:</b> ${esc(p.practice.practice || '—')}${p.practice.status ? ` · game status ${esc(p.practice.status)}` : ''}${p.practice.injury ? ` (${esc(p.practice.injury)})` : ''}</div>` : ''}
     ${lv?.flags?.length ? `<div class="fl">${lv.flags.map(f => `<span class="flag ${esc(f.tone)}">${esc(f.text)}</span>`).join('')}</div>` : ''}
@@ -1025,7 +1025,6 @@ document.addEventListener('click', async e => {
   if (!t) return;
   if (t.dataset.player && !t.closest('label')) { e.preventDefault(); return openPlayer(t.dataset.player); }
   if (t.dataset.league) { setLeague(t.dataset.league); location.hash = 'dashboard'; return; }
-  if (t.dataset.variant) { S.ss.variant = t.dataset.variant; return render(); }
   if (t.dataset.wpos !== undefined) { S.wPos = t.dataset.wpos; return render(); }
   if (t.dataset.afilter) { S.alertFilter = t.dataset.afilter; return render(); }
   if (t.dataset.zphase !== undefined) { S.zf.phase = t.dataset.zphase; return render(); }

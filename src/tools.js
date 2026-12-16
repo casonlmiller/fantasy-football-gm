@@ -83,7 +83,7 @@ export const TOOLS = [
     } },
   { name: 'gm_overview', description: 'All-leagues overview: record, rank, matchup projection, issues, playoff odds per league; merged prioritized action queue; cross-league availability of players you roster elsewhere.', inputSchema: S(), annotations: READ,
     run: env => overview(env) },
-  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, safe/upside), matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, game-day plan), matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const d = await leagueDashboard(env, id); if (!d) throw new Error('No data for this league yet. Run gm_refresh.'); return d; } },
   { name: 'gm_rosters', description: 'Every team\'s roster in one league (compact player cards), for building trades.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => {
@@ -108,7 +108,7 @@ export const TOOLS = [
       return { results: hits.map(([pid, p]) => ({ id: pid, name: p.n, pos: p.p, team: p.t, inj: p.inj, age: p.age,
         ownership: ctxs.map(c => { const rid = c.owner[pid]; const r = c.rosters.find(x => x.roster_id === rid); return { league: c.league.name, league_id: c.leagueId, status: rid === undefined ? 'available' : r === c.myRoster ? 'mine' : 'rostered', team: r ? c.teamName(r) : null }; }) })) };
     } },
-  { name: 'gm_player', description: 'Player profile: status, injury, league-scored weekly log and averages per league, projections, floor/ceiling, usage, upcoming schedule, ownership.', inputSchema: S({ player_id: str('Sleeper player id') }, ['player_id']), annotations: READ,
+  { name: 'gm_player', description: 'Player profile: status, injury, league-scored weekly log and averages per league, projections, likely scoring range, usage, upcoming schedule, ownership.', inputSchema: S({ player_id: str('Sleeper player id') }, ['player_id']), annotations: READ,
     run: async (env, { player_id }) => {
       const shared = await loadShared(env);
       const p = shared.players[player_id];

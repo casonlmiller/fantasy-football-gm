@@ -10,6 +10,20 @@ export const TRACK_RECORD = {
 };
 export const TRACK_NOTE = 'Track record: every same-week pair of startable players who both played (so it ignores the risk that an injured player sits out), 2025 weeks 1-18 and 2026 weeks 1-14, PPR scoring, using the same Sleeper/ESPN average. It is what happened in the past, not a prediction for this game.';
 
+// Likely range: the middle half of actual scores (25th to 75th percentile) for a given projection.
+// [a, b] per position: a + b * projection, fitted by quantile regression on the same data.
+// Fitted on 2025 alone, 46-49% of 2026 RB/WR/QB scores landed inside (44% TE, 50-53% K/DEF); the target is 50%.
+// A player's own past volatility is deliberately not used: it did not predict how far he strayed from his projection.
+export const LIKELY_RANGE = {
+  QB: [[-5.5, 1], [7, 0.85]], RB: [[-2.5, 0.75], [1, 1.2]], WR: [[-3, 0.75], [-0.5, 1.35]], TE: [[-3, 0.8], [1.5, 1.2]], K: [[-0.5, 0.65], [4, 0.9]], DEF: [[-4.5, 1.05], [-1.5, 1.65]],
+};
+const MIN_PROJ = { K: 4, DEF: 3 };
+export function likelyRange(pos, proj) {
+  const fit = LIKELY_RANGE[pos];
+  if (!fit || !(proj >= (MIN_PROJ[pos] ?? 5))) return null; // not fitted for smaller projections
+  return fit.map(([a, b]) => Math.max(0, Math.round((a + b * proj) * 10) / 10));
+}
+
 const group = pos => (['RB', 'WR', 'TE'].includes(pos) ? 'FLEX' : pos);
 
 /**

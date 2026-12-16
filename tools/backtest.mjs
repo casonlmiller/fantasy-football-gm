@@ -43,6 +43,18 @@ export function hitRates(rows, group, min) {
   return tally.map((t, i) => ({ from: BINS[i][0], to: BINS[i][1], pairs: t.n, pct: t.n ? Math.round(1000 * t.win / t.n) / 10 : null, avg_gain: t.n ? Math.round(10 * t.gain / t.n) / 10 : null }));
 }
 
+/** Quantile regression (grid search) of actual score on projection: the [a, b] pairs in LIKELY_RANGE. */
+export function fitRange(rows, pos, q) {
+  const set = rows.filter(r => r.pos === pos && r.proj >= ({ K: 4, DEF: 3 }[pos] ?? 5));
+  let best = [Infinity];
+  for (let a = -9; a <= 12; a += 0.5) for (let b = 0.2; b <= 2.2; b += 0.05) {
+    let loss = 0;
+    for (const r of set) { const d = r.actual - Math.max(0, a + b * r.proj); loss += d >= 0 ? q * d : (q - 1) * d; }
+    if (loss < best[0]) best = [loss, a, Math.round(b * 100) / 100];
+  }
+  return best.slice(1);
+}
+
 if (process.argv[1]?.endsWith('backtest.mjs')) {
   const seasons = process.argv.slice(2).map(a => a.split(':').map(Number)), rows = [];
   for (const [s, w] of seasons) { const r = await loadRows(s, w); rows.push(...r); console.log(s, 'player-weeks', r.length, 'with ESPN', r.filter(x => x.espn != null).length); }
@@ -50,5 +62,6 @@ if (process.argv[1]?.endsWith('backtest.mjs')) {
     for (const set of [...seasons.map(([s]) => [String(s), rows.filter(r => r.season === s)]), ['all', rows]])
       console.log(name.padEnd(5), set[0].padEnd(5), hitRates(set[1], group, min).map(b => `${b.from}-${b.to === Infinity ? '' : b.to}: ${b.pct}% (+${b.avg_gain}, n${b.pairs})`).join(' | '));
   }
+  for (const pos of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) console.log('range', pos, JSON.stringify([0.25, 0.75].map(q => fitRange(rows, pos, q))));
   if (process.env.ROWS_OUT) (await import('node:fs')).writeFileSync(process.env.ROWS_OUT, JSON.stringify(rows));
 }

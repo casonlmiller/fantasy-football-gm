@@ -83,3 +83,25 @@ Footballguys measured 71% (limited) and 86% (full) for everyone on the practice 
 - FLEX for late games: https://www.thefantasyfootballers.com/articles/fantasy-football-flex-strategies/ and https://flurrysports.org/how-to-use-the-flex-spot-no-flex-on-thursday/
 - Inactives due 90 minutes before kickoff: https://nfl.com/news/new-rule-to-allow-teams-to-replace-late-covid-19-inactives
 - Data: nflverse injuries (CC-BY 4.0), Sleeper weekly stats (unofficial), DynastyProcess ID map (CC-BY 4.0)
+
+## Round 5: "Safe" and "High upside" lineups removed, likely ranges fixed
+
+**Change.** The two alternative lineups are gone, and underdogs are no longer told to prefer the upside one. Each player's floor and ceiling is now a "likely range" based on his projection; half of actual scores land inside it.
+
+**Why.** The old versions picked players by the 25th or 75th percentile of their own past scores. Replayed for every real team in Boomer Scoobs and CFFL, 2026 weeks 5-14 (180 team-weeks):
+
+| Lineup | Average | Bad week (10th pct) | Big week (90th pct) | Wins when a 10+ underdog (46) |
+|---|---|---|---|---|
+| Highest projection | **136.5** | **98.3** | **177.5** | **26.1%** |
+| Safe | 133.1 | 96.3 | 170.1 | 19.6% |
+| High upside | 132.3 | 96.4 | 171.6 | 21.7% |
+
+- Past volatility did not carry over. At the same projection, the most volatile third of players missed their projection by as much as the steadiest third (spread 6.95 vs 7.23 points).
+- Old floors and ceilings were off: 31% of scores fell below the "25th percentile" floor and 32% above the "75th percentile" ceiling. Ranges based on the projection fit better (error 11% lower on both ends; 26% and 25%).
+- Lineups built from the better ranges were tried too (10th, 25th, 75th and 90th percentile, 252 team-weeks). None beat the highest projection by more than noise, so no replacement is offered.
+
+**Limits.** The win rates rest on 46-59 underdog games in two leagues. The same hindsight about scratches as in round 1 applies to every lineup compared. Ranges were fitted in PPR and are not shown for projections under 5 points (4 for K, 3 for DEF).
+
+**Deploying.** Republish the dashboard before the Worker: the old page reads `lineup.variants`, which is no longer sent.
+
+**Sources.** Idea of ranges conditioned on the projection: https://www.4for4.com/nfl-dfs-floor-ceiling-projections. Data as in round 3, plus Sleeper matchups (official).
