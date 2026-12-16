@@ -91,7 +91,7 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 - **Unofficial (may break without notice):** Sleeper's weekly projections, weekly stats and NFL schedule endpoints, and ESPN's public scoreboard (kickoff times and game locks). When one fails, the last good copy is kept and the dashboard shows its age.
 - **Not available for free, so not used:** FantasyPros, paid projections, news articles, Vegas lines and weather. Sleeper's API exposes only an injury status and a news timestamp, not news text.
 - **Deterministic:** scoring, eligibility, lineup optimization (Hungarian assignment), waiver value and trade deltas.
-- **Simple models with stated assumptions:** playoff odds (a Normal simulation of each team's own scoring history) and likely scoring ranges (the middle half of past scores for that projection, see `src/calibration.js`). There are no matchup win probabilities.
+- **Simple models with stated assumptions:** matchup win chance and playoff odds (a simulation from projected lineups, tested on past league seasons with `tools/oddstest.mjs`) and likely scoring ranges (the middle half of past scores for that projection, see `src/calibration.js`).
 - **Rules of thumb, labelled as such:** FAAB bid ranges and the Accept/Decline thresholds for trades.
 - **Waivers:** the API does not say whether an available player is on waivers or a free agent, and Sleeper's waiver-day setting is ambiguous, so deadlines point you to Sleeper rather than guessing.
 

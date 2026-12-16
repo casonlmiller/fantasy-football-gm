@@ -240,6 +240,53 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 
 **Limits.** Both rules are judgements, not backtested. The risk that a Questionable pickup sits is still not subtracted from his projected gain; he only loses to a healthy player who gains as much.
 
+## Round 14: playoff odds that use projections, and a tested chance to win
+
+**Change.** Playoff odds now start from each team's best projected lineup instead of only its past scores, and count points already scored once games begin. The app also shows your chance to win this week's matchup, and your playoff odds if you win or lose it, and which other games this week to root for. A week Sleeper has already counted in the standings is no longer simulated again.
+
+**Why.** The old odds were never tested, and their single-game chances were worse than a coin flip. When the old model gave a team 80% or more, it won 69% of the time.
+
+**Evidence.** `tools/oddstest.mjs`: Boomer Scoobs 2023-2026 and CFFL 2024-2026, regular-season weeks, lower is better.
+
+| Log loss | Coin flip | Old model | New model |
+|---|---|---|---|
+| One game, 360 real matchups | 0.693 | 0.712 | **0.623** |
+| One game, all 2,960 same-week pairs | 0.693 | 0.720 | **0.637** |
+| Playoff odds, 1-3 weeks left | 0.245 | 0.256 | **0.226** |
+| Playoff odds, 4-6 weeks left | 0.356 | 0.363 | **0.345** |
+| Playoff odds, 7+ weeks left | 0.474 | 0.554 | 0.474 |
+
+| Projected lead | 0-5 | 5-10 | 10-15 | 15-25 | 25+ |
+|---|---|---|---|---|---|
+| Actually won | 52% | 58% | 62% | 70% | 83% |
+| Model says | 53% | 58% | 64% | 71% | 84% |
+
+**Partway through a week.** Same teams, with finished games counted as points and the rest as projections (3,057 to 3,752 pairs per row):
+
+| | Said 50-60% | 60-70% | 70-80% | 80-90% | 90%+ |
+|---|---|---|---|---|---|
+| Before kickoff, won | 54% | 64% | 78% | 85% | 89% |
+| After Sunday's early games, won | 52% | 68% | 79% | 86% | 97% |
+| After Sunday's late games, won | 60% | 70% | 77% | 87% | 98% |
+| Before Monday, won | 59% | 64% | 78% | 91% | 99% |
+
+**Tried and left out.** A separate spread for each position (0.6349 against 0.6349 before kickoff, and no steady gain later). Weighting QB, kicker and defense gaps differently (0.636 against 0.635 on seasons it was not fitted on).
+
+- Past scores added nothing to projections for the current week. For later weeks a mix of both was best.
+- Leaving each season out in turn gave nearly the same single-game result (0.639), so it does not depend on one season.
+
+**Live on 2026-12-16.** CFFL playoff odds went from 67% to 58%: 100% with a win this week, 28% with a loss. The chance to win is 41%. Barbway beating Dooby, or McSkids beating Johnnie Walker Big Band, would each lift the odds to 73%.
+
+**Limits.**
+- With 7 or more weeks left the new odds are no better than treating every remaining game as a coin flip.
+- The playoff test covers only 7 league seasons, the same ones used to choose the model's settings. The old model was slightly better on one of two measures (Brier score) with 4-6 weeks left.
+- Only lineups as actually played were tested for single games. Live odds assume both teams start their best lineup. Scoring the best lineup instead was slightly worse (0.650 against 0.639).
+- The spread (25 points per team) was chosen on the same seasons it is scored on.
+- Sleeper clears projections of players who did not play, which helps the test a little. Without those teams the result was 0.647.
+- While a game is on, the remaining share of its projection is estimated from time since kickoff. Only the gaps between game windows were tested, not games in progress. Other scoring levels are scaled in proportion, also untested.
+
+**Sources.** Sleeper matchups, rosters and league settings (official), Sleeper and ESPN projections (unofficial). Read 2026-12-16.
+
 ## Deployed
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 

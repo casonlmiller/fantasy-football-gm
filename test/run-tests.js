@@ -12,6 +12,8 @@ import { blendProjection, espnStatLine } from '../src/projections.js';
 import { finalWeek, planSummary, choosePickup } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
+import { playoffOdds } from '../src/analysis.js';
+import { teamOutlook, winChance } from '../src/odds.js';
 import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
@@ -172,6 +174,35 @@ check('no safe/upside lineup is offered (they lost points in the backtest)', lu.
 check('likely range surrounds the projection', lu.optimal.filter(p => p?.proj >= 6).every(p => p.floor != null && p.floor < p.proj && p.ceiling > p.proj), JSON.stringify(lu.optimal.filter(Boolean).slice(0, 3).map(p => [p.floor, p.proj, p.ceiling])));
 check('likely range: none for tiny projections or untested positions', likelyRange('WR', 3) === null && likelyRange('LB', 12) === null && likelyRange('WR', null) === null && likelyRange('WR', 5)[0] >= 0);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
+{
+  const pl = (value, o = {}) => ({ value, actual: null, game_status: null, kickoff: '2026-12-20T18:00Z', ...o }), at = h => Date.parse('2026-12-20T18:00Z') + h * 3600e3;
+  const a = teamOutlook([pl(60), pl(60)], at(-1)), b = teamOutlook([pl(110)], at(-1));
+  check('win chance: even teams 50%, symmetric, and as sure as the backtest (10 ahead is about 60%)', Math.abs(winChance(a, a) - 0.5) < 1e-6 && Math.abs(winChance(a, b) + winChance(b, a) - 1) < 1e-6 && winChance(a, b) > 0.58 && winChance(a, b) < 0.63, String(winChance(a, b)));
+  const half = teamOutlook([pl(20, { game_status: 'final', actual: 5 }), pl(20)], at(4)), live = teamOutlook([pl(20, { game_status: 'live', actual: 12 })], at(1.625));
+  check('win chance: finished players count their points, live players half their projection at halftime', half.mean === 25 && half.left === 0.5 && Math.abs(live.mean - 22) < 1e-9 && Math.abs(live.left - 0.5) < 1e-9, JSON.stringify([half, live]));
+  const stale = teamOutlook([pl(20, { game_status: 'live', actual: 0, scored_at: new Date(at(-0.2)).toISOString() })], at(1.5));
+  check('win chance: points read before kickoff are not held against a game now under way', stale.mean === 20 && stale.left === 1, JSON.stringify(stale));
+  const won = teamOutlook([pl(20, { game_status: 'final', actual: 31 })], at(5)), lost = teamOutlook([pl(40, { game_status: 'final', actual: 30 })], at(5));
+  check('win chance: certain once every game is over', winChance(won, lost) === 1 && winChance(lost, won) === 0 && winChance(won, won) === 0.5);
+  const me = d1.standings.find(s => s.is_me), p = d1.playoff, c = d1.matchup.chance;
+  check('matchup chance agrees with the expected scores', c.pct >= 1 && c.pct <= 99 && (c.my_expected === c.opp_expected || (c.my_expected > c.opp_expected) === (c.pct >= 50)), JSON.stringify(c).slice(0, 120));
+  check('playoff odds: shares add up to the number of playoff spots', Math.abs(d1.standings.reduce((t, s) => t + s.playoff_pct, 0) - 100 * d1.league.playoff_teams) <= d1.standings.length, JSON.stringify(d1.standings.map(s => s.playoff_pct)));
+  check('playoff odds: same number on every page', (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).playoff_pct === me.playoff_pct);
+  check('rooting guide: only other teams\' games that matter', Array.isArray(p.rooting) && p.rooting.every(g => g.pct_if - g.pct_else >= 4 && ![g.root_for, g.against].includes(me.team)));
+  check('playoff odds: a win never hurts, and the total lies between', p.if_win != null && p.if_win >= p.if_lose && me.playoff_pct <= p.if_win && me.playoff_pct >= p.if_lose, JSON.stringify([p.if_lose, me.playoff_pct, p.if_win]));
+}
+{
+  // Small league where the race is open: 4 teams, 2 spots, one week left. I (2) play 1; my rival (3) plays 4.
+  const roster = (roster_id, wins, fpts) => ({ roster_id, owner_id: String(roster_id), starters: [`p${roster_id}`], players: [`p${roster_id}`], settings: { wins, losses: 13 - wins, fpts } });
+  const rosters = [roster(1, 9, 1500), roster(2, 7, 1500), roster(3, 7, 1480), roster(4, 5, 1400)], proj = { p1: 110, p2: 110, p3: 110, p4: 110 };
+  const ctx = (o = {}, leg = 13) => ({ week: 14, rosters, myRoster: rosters[1], slots: ['RB'], settingsL: { playoff_week_start: 15, playoff_teams: 2, last_scored_leg: leg }, shared: { now: 0 }, playoffs: null,
+    snaps: { sched: { data: { 14: [[1, 2], [3, 4]] } }, 'mh:13': { data: rosters.map(r => ({ roster_id: r.roster_id, points: 110 })) } }, teamName: r => `T${r.roster_id}`, managerName: () => '',
+    pinfo: pid => ({ id: pid, pos: ['RB'], value: { ...proj, ...o }[pid], locked: false, game_status: null, actual: null }) });
+  const base = playoffOdds(ctx()), up = playoffOdds(ctx({ p2: 140 })), of = (o, id) => o.teams.find(t => t.roster_id === id).playoff_pct;
+  check('open race: winning helps, and the app roots against my rival', base.if_win > base.if_lose + 20 && base.rooting.length === 1 && base.rooting[0].root_for === 'T4' && base.rooting[0].against === 'T3' && base.rooting[0].pct_if > base.rooting[0].pct_else, JSON.stringify([base.if_win, base.if_lose, base.rooting]));
+  check('open race: a better projected lineup raises my odds and lowers my rival\'s', of(up, 2) > of(base, 2) + 5 && of(up, 3) < of(base, 3), JSON.stringify([of(base, 2), of(up, 2), of(base, 3), of(up, 3)]));
+  check('a week already in the standings is not simulated again', playoffOdds(ctx({}, 14)).available === false);
+}
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
 
 // ---- Trades ----
