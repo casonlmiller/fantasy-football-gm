@@ -28,6 +28,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/calibration.js`: measured win rate of the higher-projected player by size of edge (`changes[].track`, `lineup.track_record`). Regenerate with `node --no-warnings tools/backtest.mjs 2025:18 2026:14`; the dashboard's `trackFor` repeats the same lookup rule.
 - `src/gameplan.js` (`lineup.game_plan`): for each Questionable player in the recommended lineup, the best replacement still unlocked at his kickoff, when to check (90 min before), measured play rates (official tags only), plus FLEX slot tips. Doubtful players have `value` 0.
 - Gotcha for backtests: Sleeper clears past projections of players who did not play, so never use its history to judge scratch risk.
+- `ros` (waivers, trades, position strength) is `outlook()` in `src/calibration.js`: the current projection, with QB/K/DEF gaps shrunk; players without a projection use a shrunk recent average.
 - `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
 - **Deploy order for this branch:** republish the dashboard before the Worker. The old page reads `lineup.variants`, which the new Worker no longer sends.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.

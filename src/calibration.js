@@ -24,6 +24,22 @@ export function likelyRange(pos, proj) {
   return fit.map(([a, b]) => Math.max(0, Math.round((a + b * proj) * 10) / 10));
 }
 
+// Coming weeks: which number best predicts a player's next four games? This week's projection beat the
+// recent average at every position (2025 and 2026, see docs/improvement-log.md), so it is the outlook when
+// there is one. Without it (bye, injury) the average is pulled toward the position's norm, because averages
+// overstate hot and cold streaks; for K and DEF they carry almost no information.
+const SHRINK = { QB: [12.4, 0.28], RB: [2.9, 0.75], WR: [2.2, 0.73], TE: [2, 0.69], K: [7.1, 0.15], DEF: [6.3, 0.07] };
+// For QB, K and DEF a one-week gap also fades over the next games (matchups change): [intercept, slope, smallest
+// projection it applies to]. RB/WR/TE slopes were 0.90-0.94, close enough to leave alone. The K slope is shaky
+// (0.85 in 2025, about 0 in 2026).
+const FADE = { QB: [8.2, 0.52, 10], K: [5.2, 0.38, 4], DEF: [2.2, 0.66, 3] };
+export function outlook(pos, { proj, avg, games }) {
+  if (proj > 0) { const f = FADE[pos]; return f && proj >= f[2] ? f[0] + f[1] * proj : proj; }
+  if (avg == null) return 0;
+  const s = SHRINK[pos];
+  return s && games >= 3 && avg >= 5 ? s[0] + s[1] * avg : avg; // bench-level averages were not fitted
+}
+
 const group = pos => (['RB', 'WR', 'TE'].includes(pos) ? 'FLEX' : pos);
 
 /**

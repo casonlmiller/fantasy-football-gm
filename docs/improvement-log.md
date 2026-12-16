@@ -105,3 +105,33 @@ Footballguys measured 71% (limited) and 86% (full) for everyone on the practice 
 **Deploying.** Republish the dashboard before the Worker: the old page reads `lineup.variants`, which is no longer sent.
 
 **Sources.** Idea of ranges conditioned on the projection: https://www.4for4.com/nfl-dfs-floor-ceiling-projections. Data as in round 3, plus Sleeper matchups (official).
+
+## Round 6: pickups ranked by outlook, not by hot streaks
+
+**Change.** Waiver, trade and position-strength numbers for the coming weeks now start from the current projection instead of the average of the last 6 games. Each waiver card also says whom the pickup would replace this week and how often an edge that size has won. Trade ideas no longer use kickers or defenses, and the other team must gain at least 0.3 points a week.
+
+**Why.** Average miss when predicting a player's next 4 games (points per game, 2025 weeks 1-18 and 2026 weeks 1-14):
+
+| | QB | RB | WR | TE | K | DEF |
+|---|---|---|---|---|---|---|
+| Recent average (old) | 4.35 | 3.75 | 3.42 | 2.85 | 2.54 | 3.09 |
+| Current projection | **3.86** | **3.35** | **3.04** | **2.46** | **2.10** | **2.43** |
+
+- The projection won at every position in 2026 alone too.
+- Gaps between QBs, kickers and defenses fade over the next weeks, so they are shrunk (slopes 0.52, 0.38, 0.66). RB/WR/TE slopes were 0.90-0.94 and are left alone.
+- Players without a projection (bye, injured) keep their recent average, pulled toward the position's norm.
+
+**Does picking up a kicker or defense weekly pay?** Replayed for every team in both leagues, 2026 weeks 1-14, whenever the best free agent was projected at least 0.5 points higher:
+
+| | Times | Projected gain | Actual gain |
+|---|---|---|---|
+| Defense, Boomer Scoobs | 69 | +1.5 | +6.1 |
+| Defense, CFFL | 46 | +1.5 | +3.5 |
+| Kicker, Boomer Scoobs | 67 | +1.1 | -2.2 |
+| Kicker, CFFL | 35 | +1.1 | -1.1 |
+
+Those cases overlap heavily (the same free agent counts for several teams), so the sizes are not reliable. League-wide pairs are the better guide: a defense projected 2-3 points higher won 67-70% of the time; a kicker projected 1-2 higher won 53-59%.
+
+**Limits.** The kicker slope is unstable (0.85 in 2025, about 0 in 2026). The outlook says nothing about injury return dates or future opponents. The synthetic test leagues now produce no trade proposals, so the trade rules were checked on the real leagues only.
+
+**Sources.** Data as in round 3, plus Sleeper matchups and rosters (official). A search for published streaming studies found none with usable numbers.

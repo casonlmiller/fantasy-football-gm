@@ -6,7 +6,7 @@ import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
-import { trackRecord, likelyRange, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
+import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
 import { gamePlan, planText } from './gameplan.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
@@ -182,7 +182,7 @@ export async function buildContext(env, leagueId, shared) {
       scored_at: locked && !bye ? scoredAt : null,
       ...gameContext(pid, primary, team, g, bye, usage[pid]),
       market: marketValues[pid] ? { value: marketValues[pid].v, rank: marketValues[pid].rank, pos_rank: marketValues[pid].pos_rank, trend: marketValues[pid].trend } : null,
-      games: played.length, avg, ros: avg ?? (projPts ?? 0),
+      games: played.length, avg, ros: r1(outlook(primary, { proj: projPts, avg, games: played.length })),
       // Likely range around the projection: half of actual scores land inside (calibration.js).
       floor: likelyRange(primary, projPts)?.[0] ?? null, ceiling: likelyRange(primary, projPts)?.[1] ?? null,
       last: log.slice(-5).map(x => (x ? (x.g ? x.p : null) : null)),
@@ -350,15 +350,21 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     const options = full ? droppable : [null];
     for (const d of options) {
       const newPool = [...pool.filter(x => x !== d?.id), f.id];
-      const w = ctx.week ? lineupFor(ctx, r, 'value', newPool).optimal_total - baseW : 0;
+      const wk = ctx.week ? lineupFor(ctx, r, 'value', newPool) : null;
+      const w = wk ? wk.optimal_total - baseW : 0;
       const ro = lineupFor(ctx, r, 'ros', newPool).optimal_total - baseR;
       const score = 0.6 * ro + 0.4 * w;
-      if (!best || score > best.score) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), score: r1(score) };
+      if (!best || score > best.score) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), score: r1(score), lineup: wk?.optimal };
     }
     if (!best || best.score <= 0.2) continue;
     const reasons = [];
     if (best.week_gain > 0.5) reasons.push(`+${best.week_gain} projected points in this week's optimal lineup`);
-    if (best.ros_gain > 0.5) reasons.push(`+${best.ros_gain} pts/week to your best lineup on recent per-game averages`);
+    if (best.ros_gain > 0.5) reasons.push(`+${best.ros_gain} pts/week to your best lineup in the coming weeks`);
+    // Who he would replace in this week's lineup, and how often an edge that size has paid off.
+    const out1 = best.lineup?.includes(f.id) ? [...optimalNow].filter(x => x !== '0' && !best.lineup.includes(x)) : [];
+    const replaces = out1.length === 1 ? card(ctx, out1[0]) : null;
+    const track = replaces ? trackRecord(card(ctx, f.id), replaces) : null;
+    if (track) reasons.push(`${track.label.toLowerCase()} over ${replaces.name} this week: an edge this size won ${track.pct}% of the time`);
     if (injuredStarterPos.has(f.primary)) reasons.push(`covers an injured, bye-week or empty ${f.primary} starter spot`);
     if (trend[f.id]) reasons.push(`${trend[f.id].toLocaleString('en-US')} Sleeper adds in the last 24h`);
     if (f.usage?.length) {
@@ -374,7 +380,7 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
       bid = { low: Math.max(1, Math.round(faab.remaining * pct[0] / 100)), high: Math.max(1, Math.round(faab.remaining * pct[1] / 100)), basis: 'Heuristic tiers by value score, as % of your remaining FAAB. No market/bid data is available.' };
     }
     out.push({ player: card(ctx, f.id), drop: best.drop ? card(ctx, best.drop.id) : null, week_gain: best.week_gain, ros_gain: best.ros_gain, score: best.score,
-      reasons, faab_bid: bid, trending_adds: trend[f.id] || 0, usage: f.usage || null });
+      replaces, track, reasons, faab_bid: bid, trending_adds: trend[f.id] || 0, usage: f.usage || null });
   }
   out.sort((a, b) => b.score - a.score);
   return {
@@ -382,7 +388,7 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     waiver_type: ({ 0: 'Rolling', 1: 'Reverse standings', 2: 'FAAB' })[ctx.settingsL.waiver_type] ?? 'Unknown',
     waiver_priority: r.settings?.waiver_position ?? null,
     waiver_schedule_note: waiverScheduleNote(ctx.settingsL),
-    method: 'Score = 0.6 × rest-of-season gain + 0.4 × this-week gain, both measured as the change in your optimal lineup total (league scoring) after adding the player and dropping the best drop candidate. "Available" means not on any roster; the API does not say whether a player is on waivers or a free agent.',
+    method: 'Score = 0.6 × rest-of-season gain + 0.4 × this-week gain, both measured as the change in your optimal lineup total (league scoring) after adding the player and dropping the best drop candidate. Rest of season uses the current projection, which predicted the next four games better than recent averages in our backtest (QB, K and DEF gaps are shrunk because they fade fastest); players without one use a toned-down recent average. "Available" means not on any roster; the API does not say whether a player is on waivers or a free agent.',
   };
 }
 function waiverScheduleNote(s) {
@@ -420,8 +426,8 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
   };
   const mine = side(me, give, get), theirs = side(them, get, give);
   let verdict, why = [];
-  if (mine.ros_delta >= 1 && (mine.week_delta ?? 0) >= -3) { verdict = 'Accept'; why.push(`Raises your best-lineup average by ${mine.ros_delta} pts/week.`); }
-  else if (mine.ros_delta <= -1) { verdict = 'Decline'; why.push(`Lowers your best-lineup average by ${Math.abs(mine.ros_delta)} pts/week.`); }
+  if (mine.ros_delta >= 1 && (mine.week_delta ?? 0) >= -3) { verdict = 'Accept'; why.push(`Raises your best lineup by ${mine.ros_delta} pts/week.`); }
+  else if (mine.ros_delta <= -1) { verdict = 'Decline'; why.push(`Lowers your best lineup by ${Math.abs(mine.ros_delta)} pts/week.`); }
   else { verdict = 'Negotiate'; why.push(`Roughly neutral for you (${mine.ros_delta >= 0 ? '+' : ''}${mine.ros_delta} pts/week); ask for a small add-on.`); }
   if (mine.week_delta != null && mine.week_delta < -3) why.push(`Costs ${Math.abs(mine.week_delta)} projected points this week.`);
   if (theirs.ros_delta < -2) why.push(`It costs them ${Math.abs(theirs.ros_delta)} pts/week, so they are unlikely to accept as-is.`);
@@ -445,7 +451,7 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
     partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
     give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks,
     you: mine, them: theirs, verdict, reasons: why, risks, market,
-    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) recent per-game averages (last ≤6 games, league scoring) as the rest-of-season proxy. Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
+    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) an outlook for the coming weeks: the current projection (QB, K and DEF pulled toward average, as their gaps fade), or a toned-down recent average for players without one (bye, injured). Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
   };
 }
 
@@ -462,7 +468,7 @@ export function marketCompare(ctx, give, get) {
 export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
   const me = ctx.myRoster;
   if (!me) return { proposals: [] };
-  const top = (roster, n) => activePool(roster).map(p => ctx.pinfo(p)).filter(p => p && p.games >= 2 && !p.out).sort((a, b) => b.ros - a.ros).slice(0, n);
+  const top = (roster, n) => activePool(roster).map(p => ctx.pinfo(p)).filter(p => p && p.games >= 2 && !p.out && !['K', 'DEF'].includes(p.primary)).sort((a, b) => b.ros - a.ros).slice(0, n);
   const mine = top(me, 12);
   const proposals = [];
   for (const them of ctx.rosters) {
@@ -472,7 +478,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
     for (const a of mine) for (const b of theirs) {
       if (a.primary === b.primary) continue;
       const ev = evaluateTrade(ctx, them.roster_id, [a.id], [b.id]);
-      if (ev.you.ros_delta >= 0.8 && ev.them.ros_delta >= 0) {
+      if (ev.you.ros_delta >= 0.8 && ev.them.ros_delta >= 0.3) {
         found.push({ ev, a, b, key: Math.min(ev.you.ros_delta, ev.them.ros_delta + 0.5) + ev.you.ros_delta * 0.25 });
       }
     }
@@ -490,7 +496,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
     }
   }
   proposals.sort((x, y) => y.your_gain + y.their_gain - (x.your_gain + x.their_gain));
-  return { proposals: proposals.slice(0, limit), method: '1-for-1 swaps across positions where both teams\' optimal lineups improve on recent per-game averages. Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
+  return { proposals: proposals.slice(0, limit), method: '1-for-1 swaps across positions (no kickers or defenses: similar ones are usually free on waivers) where both teams\' optimal lineups improve on the outlook for the coming weeks (current projections; toned-down recent averages for players without one). Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
 }
 
 // ---------- Standings, playoff odds, league intelligence ----------

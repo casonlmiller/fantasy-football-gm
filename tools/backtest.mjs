@@ -55,6 +55,19 @@ export function fitRange(rows, pos, q) {
   return best.slice(1);
 }
 
+/** Average miss of "this week's projection" vs "recent average (last 6)" as predictors of a player's next 4 games (3+ played). */
+export function outlookTest(rows, pos, min) {
+  const by = {}, miss = { proj: 0, avg: 0, n: 0 };
+  for (const r of rows) if (r.pos === pos) (by[`${r.season}:${r.id}`] ||= []).push(r);
+  const mean = a => a.reduce((t, x) => t + x, 0) / a.length;
+  for (const l of Object.values(by)) { l.sort((a, b) => a.w - b.w); l.forEach((r, i) => {
+    const past = l.slice(Math.max(0, i - 6), i).map(x => x.actual), next = l.slice(i, i + 4).map(x => x.actual);
+    if (past.length < 3 || next.length < 3 || r.proj < min) return;
+    miss.proj += Math.abs(r.proj - mean(next)); miss.avg += Math.abs(mean(past) - mean(next)); miss.n++;
+  }); }
+  return { proj: Math.round(100 * miss.proj / miss.n) / 100, avg: Math.round(100 * miss.avg / miss.n) / 100, n: miss.n };
+}
+
 if (process.argv[1]?.endsWith('backtest.mjs')) {
   const seasons = process.argv.slice(2).map(a => a.split(':').map(Number)), rows = [];
   for (const [s, w] of seasons) { const r = await loadRows(s, w); rows.push(...r); console.log(s, 'player-weeks', r.length, 'with ESPN', r.filter(x => x.espn != null).length); }
@@ -63,5 +76,6 @@ if (process.argv[1]?.endsWith('backtest.mjs')) {
       console.log(name.padEnd(5), set[0].padEnd(5), hitRates(set[1], group, min).map(b => `${b.from}-${b.to === Infinity ? '' : b.to}: ${b.pct}% (+${b.avg_gain}, n${b.pairs})`).join(' | '));
   }
   for (const pos of ['QB', 'RB', 'WR', 'TE', 'K', 'DEF']) console.log('range', pos, JSON.stringify([0.25, 0.75].map(q => fitRange(rows, pos, q))));
+  for (const [pos, min] of [['QB', 5], ['RB', 2], ['WR', 2], ['TE', 2], ['K', 3], ['DEF', 2]]) console.log('outlook', pos, JSON.stringify(outlookTest(rows, pos, min)));
   if (process.env.ROWS_OUT) (await import('node:fs')).writeFileSync(process.env.ROWS_OUT, JSON.stringify(rows));
 }

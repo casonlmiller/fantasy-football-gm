@@ -10,7 +10,7 @@ import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
-import { trackRecord, likelyRange, TRACK_RECORD } from '../src/calibration.js';
+import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
 
 installFetch();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
@@ -92,6 +92,10 @@ check('A3 league scoring matches independent calc (L2, half-PPR + TE premium + 6
 
 // ---- Waivers (acceptance 4) ----
 const w1 = await call('gm_waivers', { league_id: 'L1', limit: 25 });
+{
+  const withTrack = w1.candidates.filter(c => c.track);
+  check('waivers: track record compares with the starter he would replace', withTrack.length > 0 && withTrack.every(c => c.replaces && c.week_gain > 0 && c.player.proj > c.replaces.proj && c.reasons.some(r => r.includes(c.replaces.name))), `${withTrack.length} of ${w1.candidates.length}`);
+}
 const owned1 = new Set(L1.rosters.flatMap(r => r.players));
 check('A4 waiver candidates are not on any L1 roster', w1.candidates.length > 0 && w1.candidates.every(c => !owned1.has(c.player.id)), `${w1.candidates.length} candidates`);
 check('A4 suggested drops are on my roster', w1.candidates.every(c => !c.drop || L1.rosters[2].players.includes(c.drop.id)));
@@ -159,7 +163,7 @@ check('trade shows FantasyCalc market values beside the verdict', ev.market?.giv
 let rejected = false; try { await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [partner.players[0].id], get: [] }); } catch { rejected = true; }
 check('trade evaluator rejects players not on my roster', rejected);
 const tf = await call('gm_trade_finder', { league_id: 'L1' });
-check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0), `${tf.proposals.length} proposals`);
+check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0.3) && tf.proposals.every(p => ![...p.give, ...p.get].some(x => ['K', 'DEF'].includes(x.pos))), `${tf.proposals.length} proposals`);
 
 // ---- Zero-or-worse starters ----
 {
@@ -300,6 +304,16 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   players[star.id].injury_status = null;
   await env.DB.prepare('DELETE FROM alerts').run();
   await call('gm_refresh', { league_id: 'L1' });
+}
+
+// ---- Outlook for the coming weeks ----
+{
+  check('outlook: the projection wins over a hot recent average', outlook('WR', { proj: 10.9, avg: 18, games: 6 }) === 10.9);
+  const gap = pos => outlook(pos, { proj: 12 }) - outlook(pos, { proj: 10 });
+  check('outlook: kicker, defense and QB gaps fade, kickers most', gap('K') < gap('QB') && gap('QB') < gap('DEF') && gap('DEF') < gap('WR'));
+  check('outlook: without a projection, hot kickers and defenses fall back to about average', outlook('K', { proj: null, avg: 14, games: 6 }) < 9.5 && outlook('DEF', { proj: 0, avg: 12, games: 6 }) < 7.5);
+  check('outlook: an injured star keeps most of his value', outlook('WR', { proj: 0, avg: 22, games: 7 }) > 17);
+  check('outlook: thin data is left alone, no data is 0', outlook('WR', { proj: null, avg: 9, games: 2 }) === 9 && outlook('WR', { proj: null, avg: 1, games: 8 }) === 1 && outlook('WR', { proj: null, avg: null, games: 0 }) === 0);
 }
 
 // ---- Track record of projected edges ----
