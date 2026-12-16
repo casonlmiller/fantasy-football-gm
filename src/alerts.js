@@ -39,7 +39,7 @@ function candidateFromAction(ctx, a, sourceAt) {
   const base = { league_id: ctx.leagueId, league_name: ctx.league.name, category: a.category, severity: a.severity };
   const p = a.player ? ctx.pinfo(a.player) : null;
   const link = sleeperLeagueUrl(ctx.leagueId);
-  const source = { name: a.category === 'lineup' && a.kind === 'optimize' ? SOURCES.sleeper_proj.name : SOURCES.sleeper.name, at: sourceAt };
+  const source = { name: a.category === 'lineup' && a.kind === 'optimize' ? `${SOURCES.sleeper_proj.name}; ${SOURCES.espn_proj.name}` : SOURCES.sleeper.name, at: sourceAt };
   if (['out', 'bye', 'empty', 'risk'].includes(a.kind)) {
     const status = a.kind === 'bye' ? 'BYE' : a.kind === 'empty' ? 'EMPTY' : (p?.inj || 'Out');
     return { ...base, dedupe_key: `starter:${ctx.leagueId}:${ctx.week}:${a.player || a.title}`, fingerprint: status,
@@ -126,7 +126,7 @@ export async function detectAll(env, { leaguePrev = {}, override = null, onlyLea
         const names = obj => Object.keys(obj || {}).map(pid => ctx.pinfo(pid)?.name || pid).join(', ');
         await add({ league_id: ctx.leagueId, league_name: ctx.league.name, category: 'transaction', severity: 'info', dedupe_key: `tx:${t.transaction_id}`, fingerprint: t.status,
           title: t.type === 'trade' ? `Trade completed${mine ? ' (your team)' : ''}` : `Roster move on your team (${t.type.replace('_', ' ')})`,
-          body: { what_changed: `Added: ${names(t.adds) || '—'}. Dropped: ${names(t.drops) || '—'}.`, why: mine ? 'Your roster changed in Sleeper.' : 'Trades shift other rosters\' needs and may open trade or waiver opportunities.', action: 'Review on League Intelligence.', source: { name: SOURCES.sleeper.name, at: nowIso() }, link: sleeperLeagueUrl(ctx.leagueId) } });
+          body: { what_changed: `Added: ${names(t.adds) || '—'}. Dropped: ${names(t.drops) || '—'}.`, why: mine ? 'Your roster changed in Sleeper.' : `Trades shift other rosters\' needs and may open ${ctx.trading.open ? 'trade or ' : ''}waiver opportunities.`, action: 'Review on League Intelligence.', source: { name: SOURCES.sleeper.name, at: nowIso() }, link: sleeperLeagueUrl(ctx.leagueId) } });
       }
     }
     // Injury opportunity: a significant player is newly out and his depth-chart backup is available here.

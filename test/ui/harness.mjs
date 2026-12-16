@@ -69,7 +69,7 @@ else {
   await page.click('[data-act=simulate]'); await page.waitForTimeout(1500);
   report.simulate = await page.locator('#view .banner').first().innerText();
   await visit(page, 'start-sit');
-  await page.click('[data-variant=upside]'); await page.waitForTimeout(200);
+  await page.waitForTimeout(200);
   await visit(page, 'dashboard', 1500);
   await page.screenshot({ path: 'test/ui/desktop.png', fullPage: false });
   const m = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });

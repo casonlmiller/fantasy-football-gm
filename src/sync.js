@@ -7,13 +7,13 @@ import { fantasyPoints } from './scoring.js';
 import { nowIso, minutesSince } from './time.js';
 import { detectAll, injuryTransitions } from './alerts.js';
 import { maybeSendBriefing } from './briefing.js';
-import { syncWeather, syncNews, syncPractice, syncExpected, syncMarket } from './extras.js';
+import { syncWeather, syncNews, syncPractice, syncExpected, syncMarket, syncEspnProjections } from './extras.js';
 import { withUser, ensureOwner, configuredUsers, usersFollowing, updateUserFields } from './users.js';
 
 // Guard against one cron run fetching too much: beyond this many leagues the
 // shared refresh rotates through them across ticks.
 export const MAX_LEAGUES_PER_TICK = 40;
-const EXTRA_STEPS = new Set(['weather', 'news', 'practice_reports', 'expected_points', 'market_values']);
+const EXTRA_STEPS = new Set(['espn_projections', 'weather', 'news', 'practice_reports', 'expected_points', 'market_values']);
 
 const FANTASY_POS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
 const IDP_POS = new Set(['DL', 'LB', 'DB', 'DE', 'DT', 'CB', 'S']);
@@ -224,6 +224,7 @@ export async function syncLeague(env, leagueId, sc, { daily = false } = {}) {
   if (r3 !== true) warnings.push(r3);
   const playoffStart = league.settings?.playoff_week_start || 15;
   if (sc.week && sc.week >= playoffStart - 1) { const r = await optional('bracket', () => sleeper.winnersBracket(leagueId)); if (r !== true) warnings.push(r); }
+  if (sc.week && sc.week >= playoffStart) { const r = await optional('lbracket', () => sleeper.losersBracket(leagueId)); if (r !== true) warnings.push(r); }
 
   if (sc.week && sc.mode === 'regular') {
     // Completed weeks' scores (immutable once final; latest re-fetched daily).
@@ -296,6 +297,7 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
   if (players) await step('players', async () => syncPlayers(env, { force: players === 'force', includeIdp: await usesIdp(env) }));
   if (week && sc.week) {
     await step('projections', () => syncProjections(env, sc));
+    await step('espn_projections', () => syncEspnProjections(env, sc));
     await step('kickoffs', () => syncGames(env, sc));
     await step('trending', () => syncTrending(env));
     // Extra context (each throttles itself, so most runs skip quickly).

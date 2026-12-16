@@ -84,11 +84,26 @@ export function espnScoreboard() {
 
 // ---------- Extra sources (ESPN news, nflverse CSVs, FantasyCalc, Open-Meteo) ----------
 const gsis = pid => `00-${pid}`;
+const espnMapId = id => `9${id}`;
+const ESPN_IDS = { pass_yd: 3, pass_td: 4, pass_int: 20, rush_yd: 24, rush_td: 25, rec_yd: 42, rec_td: 43, rec: 53, fum_lost: 72 };
+const ESPN_POSID = { QB: 1, RB: 2, WR: 3, TE: 4 };
+const ESPN_TEAMID = { KC: 12, SEA: 26, MIA: 15, DEN: 7 };
+function espnPlayers(week) {
+  return projections.filter(r => ESPN_POSID[players[r.player_id]?.position] && !net.espnDrop.has(r.player_id)).map(r => {
+    const p = players[r.player_id], k = net.espnScale[r.player_id] ?? 1, stats = {};
+    for (const [key, id] of Object.entries(ESPN_IDS)) if (typeof r.stats[key] === 'number') stats[id] = r.stats[key] * k;
+    return { player: { id: net.espnUnknown.has(r.player_id) ? 777000 + +r.player_id : +espnMapId(r.player_id), fullName: `${p.full_name} Jr.`, defaultPositionId: ESPN_POSID[p.position], proTeamId: ESPN_TEAMID[p.team] || 0,
+      stats: [{ statSourceId: 0, statSplitTypeId: 1, scoringPeriodId: week, stats: { 53: 99 } }, { statSourceId: 1, statSplitTypeId: 1, scoringPeriodId: week, stats }] } };
+  });
+}
 function extraFeed(u) {
   const p = u.pathname;
   if (u.host === 'site.api.espn.com' && p.endsWith('/nfl/news')) {
     return { articles: [{ headline: `${players[MY.qb].full_name} limited by ankle soreness`, description: 'Expected to play.', published: new Date(Date.now() - 3600e3).toISOString(), links: { web: { href: 'https://www.espn.com/nfl/story/_/id/1' } }, categories: [{ type: 'athlete', athleteId: Number(players[MY.qb].espn_id) }] }] };
   }
+  // ESPN projections: the same numbers as Sleeper's unless a test changes them (net.espnScale / net.espnDrop).
+  // Half the players carry an id that only the ID map knows; a few are unknown ids matched by name.
+  if (u.host === 'lm-api-reads.fantasy.espn.com') return { players: espnPlayers(+u.searchParams.get('scoringPeriodId')) };
   if (u.host === 'geocoding-api.open-meteo.com') return { results: [{ latitude: 39.05, longitude: -94.48, admin1: 'Missouri' }] };
   if (u.host === 'api.open-meteo.com') {
     const n = u.searchParams.get('latitude').split(',').length;
@@ -98,7 +113,7 @@ function extraFeed(u) {
     return n > 1 ? Array.from({ length: n }, () => one) : one;
   }
   if (u.host === 'github.com' && p.endsWith('db_playerids.csv')) {
-    return 'gsis_id,sleeper_id,name\n' + Object.keys(players).filter(id => /^\d+$/.test(id)).map(id => `${gsis(id)},${id},"${players[id].full_name}"`).join('\n') + '\n';
+    return 'gsis_id,sleeper_id,espn_id,name\n' + Object.keys(players).filter(id => /^\d+$/.test(id)).map(id => `${gsis(id)},${id},${espnMapId(id)},"${players[id].full_name}"`).join('\n') + '\n';
   }
   if (u.host === 'github.com' && /injuries_\d+\.csv$/.test(p)) {
     const row = (pid, status, practice) => `${SEASON},REG,REG,${players[pid].team},${WEEK},${gsis(pid)},${players[pid].position},"${players[pid].full_name}",x,y,Hamstring,,${status},Hamstring,,${practice}`;
@@ -227,7 +242,7 @@ export const transactions = {
 // ---------- fetch mock ----------
 // kickoffHours: how far ahead the unlocked games kick off. projStub: player ids whose projection row
 // is an empty stub, the way real Sleeper publishes some Questionable players (seen live, week 11 2026).
-export const net = { calls: [], fail: new Set(), emails: [], discord: [], mutate: null, kickoffHours: 72, projStub: new Set() };
+export const net = { calls: [], fail: new Set(), emails: [], discord: [], mutate: null, kickoffHours: 72, projStub: new Set(), espnScale: {}, espnDrop: new Set(), espnUnknown: new Set() };
 export function installFetch() {
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
@@ -259,7 +274,8 @@ export function installFetch() {
       if ((m = rest.match(/^\/matchups\/(\d+)$/))) return ok(L.matchups[m[1]] || []);
       if ((m = rest.match(/^\/transactions\/(\d+)$/))) return ok(transactions[lm[1]][m[1]] || []);
       if (rest === '/traded_picks') return ok(lm[1] === 'L2' ? [{ season: '2027', round: 1, roster_id: 4, previous_owner_id: 4, owner_id: 7 }] : []);
-      if (rest === '/winners_bracket') return ok([]);
+      if (rest === '/winners_bracket') return ok(net.brackets?.[lm[1]]?.w || []);
+      if (rest === '/losers_bracket') return ok(net.brackets?.[lm[1]]?.l || []);
     }
     if (p === '/v1/players/nfl') return ok(players);
     if (p.startsWith('/v1/players/nfl/trending/add')) return ok(ranked.slice(150, 170).map((pid, i) => ({ player_id: pid, count: 5000 - i * 200 })));

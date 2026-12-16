@@ -47,7 +47,7 @@ export const TOOLS = [
       const log = await env.DB.prepare('SELECT job, trigger, started_at, finished_at, ok, detail FROM refresh_log WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC LIMIT 12').bind(uid).all();
       const counts = await env.DB.prepare("SELECT severity, COUNT(*) AS n FROM alerts WHERE user_id = ? AND status IN ('new','read') AND simulated = 0 GROUP BY severity").bind(uid).all();
       const deliveries = await env.DB.prepare('SELECT channel, kind, attempted_at, ok, detail FROM deliveries WHERE user_id = ? ORDER BY id DESC LIMIT 8').bind(uid).all();
-      const fresh = await env.DB.prepare("SELECT k, updated_at FROM kv WHERE k IN ('players','nfl_state','trending_add') OR k LIKE 'proj:%' OR k LIKE 'games:%' OR k LIKE 'job:%' ORDER BY k").all();
+      const fresh = await env.DB.prepare("SELECT k, updated_at FROM kv WHERE k IN ('players','nfl_state','trending_add') OR k LIKE 'proj:%' OR k LIKE 'proj_espn:%' OR k LIKE 'games:%' OR k LIKE 'job:%' ORDER BY k").all();
       return {
         configured: !!(settings.username && user), user, settings, leagues, nfl_state: state,
         me: { id: uid, name: env.USER?.name || 'Owner', is_admin: !!env.USER?.is_admin }, is_admin: !!env.USER?.is_admin,
@@ -83,7 +83,7 @@ export const TOOLS = [
     } },
   { name: 'gm_overview', description: 'All-leagues overview: record, rank, matchup projection, issues, playoff odds per league; merged prioritized action queue; cross-league availability of players you roster elsewhere.', inputSchema: S(), annotations: READ,
     run: env => overview(env) },
-  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, safe/upside), matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+  { name: 'gm_league', description: 'Full dashboard for one league: settings/format, my lineup (current vs optimal, game-day plan), matchup, standings with playoff odds, strategy, top waivers, transactions, draft picks, scoring check, sources.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const d = await leagueDashboard(env, id); if (!d) throw new Error('No data for this league yet. Run gm_refresh.'); return d; } },
   { name: 'gm_rosters', description: 'Every team\'s roster in one league (compact player cards), for building trades.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => {
@@ -95,7 +95,7 @@ export const TOOLS = [
     run: async (env, { league_id, position, limit }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); return { league_id: id, ...waiverAnalysis(ctx, { position: position || null, limit: limit || 20 }) }; } },
   { name: 'gm_trade_evaluate', description: 'Evaluate a trade: lineup impact for both teams this week and rest of season, verdict Accept/Negotiate/Decline with reasons and risks.', inputSchema: S({ league_id: str('Sleeper league id'), partner_roster_id: { type: 'integer' }, give: { type: 'array', items: { type: 'string' } }, get: { type: 'array', items: { type: 'string' } }, give_picks: { type: 'array', items: { type: 'string' } }, get_picks: { type: 'array', items: { type: 'string' } } }, ['league_id', 'partner_roster_id', 'give', 'get']), annotations: READ,
     run: async (env, a) => { const id = await requireLeague(env, a.league_id); const ctx = await buildContext(env, id); return evaluateTrade(ctx, a.partner_roster_id, a.give || [], a.get || [], { give: a.give_picks || [], get: a.get_picks || [] }); } },
-  { name: 'gm_trade_finder', description: 'Find realistic 1-for-1 trades where both teams\' optimal lineups improve.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+  { name: 'gm_trade_finder', description: 'Find realistic 1-for-1 trades where both teams\' optimal lineups improve. Returns none once the league\'s trade deadline has passed (see trading).', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); return tradeFinder(ctx); } },
   { name: 'gm_player_search', description: 'Search NFL players by name; shows ownership in each of my leagues.', inputSchema: S({ query: str('Player name (or part)'), limit: { type: 'integer', minimum: 1, maximum: 25 } }, ['query']), annotations: READ,
     run: async (env, { query, limit }) => {
@@ -108,7 +108,7 @@ export const TOOLS = [
       return { results: hits.map(([pid, p]) => ({ id: pid, name: p.n, pos: p.p, team: p.t, inj: p.inj, age: p.age,
         ownership: ctxs.map(c => { const rid = c.owner[pid]; const r = c.rosters.find(x => x.roster_id === rid); return { league: c.league.name, league_id: c.leagueId, status: rid === undefined ? 'available' : r === c.myRoster ? 'mine' : 'rostered', team: r ? c.teamName(r) : null }; }) })) };
     } },
-  { name: 'gm_player', description: 'Player profile: status, injury, league-scored weekly log and averages per league, projections, floor/ceiling, usage, upcoming schedule, ownership.', inputSchema: S({ player_id: str('Sleeper player id') }, ['player_id']), annotations: READ,
+  { name: 'gm_player', description: 'Player profile: status, injury, league-scored weekly log and averages per league, projections, likely scoring range, usage, upcoming schedule, ownership.', inputSchema: S({ player_id: str('Sleeper player id') }, ['player_id']), annotations: READ,
     run: async (env, { player_id }) => {
       const shared = await loadShared(env);
       const p = shared.players[player_id];
@@ -119,7 +119,7 @@ export const TOOLS = [
         const i = c.pinfo(player_id); const rid = c.owner[player_id]; const r = c.rosters.find(x => x.roster_id === rid);
         const log = (await blobGet(env, `pts:${l.league_id}`, {}))[player_id] || [];
         per.push({ league: c.league.name, league_id: c.leagueId, format: c.formatTags, ownership: rid === undefined ? 'available' : r === c.myRoster ? 'mine' : `rostered by ${c.teamName(r)}`,
-          proj: i.proj, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye,
+          proj: i.proj, proj_by: i.proj_by, avg: i.avg, floor: i.floor, ceiling: i.ceiling, games: i.games, weekly: log.map((x, k) => ({ week: k + 1, pts: x?.g ? x.p : null })), opp: i.opp, kickoff: i.kickoff, locked: i.locked, bye: i.bye,
           actual: i.actual, game_status: i.game_status, implied: i.implied, spread: i.spread, total: i.total, wx: i.wx, market: i.market, flags: i.flags });
       }
       const team = p?.t;
@@ -131,8 +131,8 @@ export const TOOLS = [
         age: p?.age, years_exp: p?.exp, depth_chart_order: p?.dc, news_updated: p?.nu ? new Date(p.nu).toISOString() : null,
         usage: shared.usage[player_id] || [], upcoming: sched, bye_week: byeWeek, leagues: per,
         news: shared.news[player_id] || [], practice: shared.practice[player_id] || null, expected: shared.xfp[player_id] || null,
-        notes: 'Projections and weekly stats come from Sleeper\'s unofficial endpoints, scored with each league\'s settings. Headlines are from ESPN; practice reports from the official NFL injury report (via nflverse); expected points from the ffopportunity model (PPR, last four weeks); market value from FantasyCalc. These are context, not part of the projection.',
-        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched, SOURCES.espn_news, SOURCES.nflverse_injuries, SOURCES.ffopportunity, SOURCES.espn_odds, SOURCES.open_meteo, SOURCES.fantasycalc] };
+        notes: 'Projections average Sleeper\'s and ESPN\'s (one source when the other has none); weekly stats come from Sleeper. All are unofficial endpoints, scored with each league\'s settings. Headlines are from ESPN; practice reports from the official NFL injury report (via nflverse); expected points from the ffopportunity model (PPR, last four weeks); market value from FantasyCalc. These are context, not part of the projection.',
+        sources: [SOURCES.sleeper, SOURCES.sleeper_proj, SOURCES.espn_proj, SOURCES.sleeper_stats, SOURCES.sleeper_sched, SOURCES.espn_news, SOURCES.nflverse_injuries, SOURCES.ffopportunity, SOURCES.espn_odds, SOURCES.open_meteo, SOURCES.fantasycalc] };
     } },
   { name: 'gm_zero_starters', description: 'Every starting-lineup player who scored exactly 0 or below in a finalized week of one league (all teams): week, team, player, slot, points, plus totals per team and repeat offenders. Pick a past season (followed through Sleeper\'s linked previous leagues) or "all".', inputSchema: S({ league_id: str('Sleeper league id (current season)'), season: str('Season year, e.g. "2025", or "all"; defaults to the current season') }, ['league_id']), annotations: READ,
     run: async (env, { league_id, season }) => {

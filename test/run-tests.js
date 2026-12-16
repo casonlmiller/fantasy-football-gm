@@ -8,6 +8,11 @@ import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
 import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
+import { blendProjection, espnStatLine } from '../src/projections.js';
+import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
+import { tradeWindow } from '../src/analysis.js';
+import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
+import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
 
 installFetch();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
@@ -89,6 +94,10 @@ check('A3 league scoring matches independent calc (L2, half-PPR + TE premium + 6
 
 // ---- Waivers (acceptance 4) ----
 const w1 = await call('gm_waivers', { league_id: 'L1', limit: 25 });
+{
+  const withTrack = w1.candidates.filter(c => c.track);
+  check('waivers: track record compares with the starter he would replace', withTrack.length > 0 && withTrack.every(c => c.replaces && c.week_gain > 0 && c.player.proj > c.replaces.proj && c.reasons.some(r => r.includes(c.replaces.name))), `${withTrack.length} of ${w1.candidates.length}`);
+}
 const owned1 = new Set(L1.rosters.flatMap(r => r.players));
 check('A4 waiver candidates are not on any L1 roster', w1.candidates.length > 0 && w1.candidates.every(c => !owned1.has(c.player.id)), `${w1.candidates.length} candidates`);
 check('A4 suggested drops are on my roster', w1.candidates.every(c => !c.drop || L1.rosters[2].players.includes(c.drop.id)));
@@ -104,6 +113,10 @@ check('A5 bye-week starter flagged critical', lu.issues.some(i => i.type === 'by
 check('A5 locked starter kept in optimal lineup', lu.optimal.some(p => p?.id === MY.rb1) && lu.locked.includes(MY.rb1));
 check('A5 locked bench player not recommended', !lu.optimal.some(p => p?.id === MY.lockedBench));
 check('A5 optimal lineup respects eligibility', lu.optimal.every((p, i) => !p || eligible(lu.raw_slots[i], [p.pos])));
+{
+  const ids = a => a.filter(Boolean).map(p => p.id), cur = ids(lu.current), bn = ids(lu.bench);
+  check('bench lists every player not in the current lineup, including recommended starters', lu.changes.length > 0 && lu.changes.every(c => bn.includes(c.start.id)) && !bn.some(id => cur.includes(id)) && cur.length + bn.length === 15, `${cur.length} + ${bn.length}`);
+}
 check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.bench?.id === MY.wr1), `gain ${lu.gain}`);
 {
   const ks = lu.moves.flatMap(m => [m.out, m.in]).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort();
@@ -137,7 +150,9 @@ check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.benc
   check('expected points: unlucky player flagged', brb.xfp?.xfp === 12 && brb.xfp?.fp === 6 && brb.flags.some(f => f.text.startsWith('Unlucky')), JSON.stringify(brb.xfp));
   check('league sources list the new feeds', ['lines', 'weather', 'practice', 'news', 'expected_points', 'market'].every(k => d1.sources[k]?.name));
 }
-check('safe/upside variants present', lu.variants.safe.starters.length === lu.raw_slots.length && lu.variants.upside.starters.length === lu.raw_slots.length);
+check('no safe/upside lineup is offered (they lost points in the backtest)', lu.variants === undefined && !/upside lineup|safe lineup/i.test(lu.posture_note || ''));
+check('likely range surrounds the projection', lu.optimal.filter(p => p?.proj >= 6).every(p => p.floor != null && p.floor < p.proj && p.ceiling > p.proj), JSON.stringify(lu.optimal.filter(Boolean).slice(0, 3).map(p => [p.floor, p.proj, p.ceiling])));
+check('likely range: none for tiny projections or untested positions', likelyRange('WR', 3) === null && likelyRange('LB', 12) === null && likelyRange('WR', null) === null && likelyRange('WR', 5)[0] >= 0);
 check('playoff odds computed with assumptions', d1.playoff.available && d1.standings.every(s => s.playoff_pct >= 0 && s.playoff_pct <= 100) && d1.playoff.assumptions.length >= 3);
 check('standings ordered by wins then PF', d1.standings.every((s, i, a) => !i || a[i - 1].wins > s.wins || (a[i - 1].wins === s.wins && a[i - 1].pf >= s.pf)));
 
@@ -150,7 +165,66 @@ check('trade shows FantasyCalc market values beside the verdict', ev.market?.giv
 let rejected = false; try { await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [partner.players[0].id], get: [] }); } catch { rejected = true; }
 check('trade evaluator rejects players not on my roster', rejected);
 const tf = await call('gm_trade_finder', { league_id: 'L1' });
-check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0), `${tf.proposals.length} proposals`);
+check('trade finder: proposals are mutually beneficial', tf.proposals.every(p => p.your_gain >= 0.8 && p.their_gain >= 0.3) && tf.proposals.every(p => ![...p.give, ...p.get].some(x => ['K', 'DEF'].includes(x.pos))), `${tf.proposals.length} proposals`);
+
+{
+  const w = (mode, week, settings, games) => tradeWindow({ mode, week, settings, games });
+  const s = { trade_deadline: 11 }, done = [{ state: 'post' }, { state: 'post' }], live = [{ state: 'post' }, { state: 'in' }];
+  check('trade window: open before and during the deadline week', w('regular', 10, s).open && w('regular', 11, s, live).open && w('regular', 11, s, live).last_week === true);
+  check('trade window: closes when the deadline week\'s last game ends', !w('regular', 11, s, done).open && !w('regular', 12, s).open && !w('postseason', 1, s).open);
+  check('trade window: no deadline, off-season and trading turned off', w('regular', 17, { trade_deadline: 99 }).open && w('regular', 17, {}).open && w('offseason', null, s).open && !w('regular', 2, { disable_trades: 1 }).open);
+  const note = /Trading closed after the last game of week 11/;
+  L1.league.settings.trade_deadline = 11;
+  await call('gm_refresh', { league_id: 'L1' });
+  const f = await call('gm_trade_finder', { league_id: 'L1' });
+  const e = await call('gm_trade_evaluate', { league_id: 'L1', partner_roster_id: partner.roster_id, give: [MY.benchRb], get: [partner.players[0].id] });
+  const d = await call('gm_league', { league_id: 'L1' });
+  check('after the deadline: no trade ideas, and a comparison says it is closed', f.proposals.length === 0 && note.test(f.trading.note) && note.test(e.reasons[0]) && d.league.trading.open === false);
+  check('after the deadline: strategy tips do not suggest trading', !/consolidat|Consider selling/i.test(d.strategy.advice.join(' ')), d.strategy.advice.join(' '));
+  L1.league.settings.trade_deadline = 13;
+  await call('gm_refresh', { league_id: 'L1' });
+  check('before the deadline: trading open again', (await call('gm_league', { league_id: 'L1' })).league.trading.open === true);
+}
+
+// ---- Playoff status from the brackets ----
+{
+  // Same shape as Boomer Scoobs 2026: 10 teams, 6 qualify, seeds 10 and 1 have byes.
+  const W = [{ m: 1, r: 1, t1: 7, t2: 8, w: null, l: null }, { m: 2, r: 1, t1: 5, t2: 3, w: null, l: null }, { m: 3, r: 2, t1: 10, t2: null, t2_from: { w: 1 }, w: null, l: null }, { m: 4, r: 2, t1: 1, t2: null, t2_from: { w: 2 }, w: null, l: null },
+    { m: 5, r: 2, p: 5, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 }, w: null, l: null }, { m: 6, r: 3, p: 1, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, w: null, l: null }, { m: 7, r: 3, p: 3, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, w: null, l: null }];
+  const L = [{ m: 1, r: 1, t1: 4, t2: 9, w: null, l: null }, { m: 2, r: 1, t1: 6, t2: 2, w: null, l: null }];
+  const st = (rosterId, week = 15, winners = W, s = {}) => playoffStatus({ mode: 'regular', week, settings: { playoff_week_start: 15, playoff_round_type: 0, last_scored_leg: 14, ...s }, winners, losers: L, rosterId });
+  check('playoffs: title game, bye and consolation are told apart', st(7).stage === 'title' && st(7).opponent === 8 && st(10).stage === 'bye' && st(10).plays === false && st(9).stage === 'consolation' && st(9).opponent === 4);
+  check('playoffs: nothing claimed before the bracket is final', st(7, 14) === null && st(7, 15, W, { last_scored_leg: 13 }) === null && st(7, 15, []) === null && st(7, 15, W, { playoff_round_type: 1 }) === null && st(7, 18) === null);
+  check('playoffs: waiting while last week\'s result is missing', st(7, 16).stage === 'waiting' && st(7, 16).opponent === null && st(9, 16).stage === 'waiting');
+  const R2 = structuredClone(W); Object.assign(R2[0], { w: 7, l: 8 }); Object.assign(R2[1], { w: 3, l: 5 }); R2[2].t2 = 7; R2[3].t2 = 3; R2[4].t1 = 8; R2[4].t2 = 5;
+  check('playoffs: round 2 and placement game', st(7, 16, R2).opponent === 10 && st(7, 16, R2).title_hopes === true && st(8, 16, R2).stage === 'placement' && st(8, 16, R2).label === 'Playing for 5th place');
+  const R3 = structuredClone(R2); Object.assign(R3[2], { w: 10, l: 7 }); Object.assign(R3[3], { w: 1, l: 3 }); Object.assign(R3[4], { w: 8, l: 5 }); R3[5].t1 = 10; R3[5].t2 = 1; R3[6].t1 = 7; R3[6].t2 = 3;
+  check('playoffs: final, third place and eliminated', st(10, 17, R3).stage === 'final' && st(7, 17, R3).label === 'Playing for 3rd place' && st(8, 17, R3).stage === 'eliminated' && st(8, 17, R3).plays === false);
+
+  const T = (...w) => w.map((wins, i) => ({ roster_id: i + 1, wins, ties: 0 }));
+  const G = [[1, 2], [3, 4]];
+  const sk = (table, rosterId = 1, spots = 2, settings = {}) => lastWeekStakes({ table, games: G, rosterId, spots, settings });
+  check('last week: win and in, lose and out', JSON.stringify(sk(T(8, 7, 10, 2))) === '{"win":"in","lose":"open"}' && JSON.stringify(sk(T(7, 8, 8, 3), 1, 1)) === '{"win":"open","lose":"out"}');
+  check('last week: clinched and eliminated', /clinched/.test(stakesText(sk(T(12, 5, 6, 4)))) && /no longer/.test(stakesText(sk(T(2, 9, 10, 11)))));
+  check('last week: not claimed with divisions or median games', sk(T(8, 7, 10, 2), 1, 2, { divisions: 2 }) === null && sk(T(8, 7, 10, 2), 1, 2, { league_average_match: 1 }) === null && stakesText(null) === null);
+
+  // Through the app: Sleeper's weekly pairing is stale, the bracket says otherwise.
+  const mine = 3, stale = L1.matchups[WEEK].find(m => m.roster_id === mine).matchup_id, staleOpp = L1.matchups[WEEK].find(m => m.matchup_id === stale && m.roster_id !== mine).roster_id;
+  const opp = [1, 2, 4, 5, 6].find(x => x !== staleOpp), bye = [7, 8, 9].find(x => x !== staleOpp);
+  L1.league.settings.playoff_week_start = WEEK;
+  const bracket = t => ({ w: [{ m: 1, r: 1, ...t, w: null, l: null }, { m: 2, r: 2, p: 1, t1: bye, t2: null, t2_from: { w: 1 }, w: null, l: null }], l: [] });
+  net.brackets = { L1: bracket({ t1: mine, t2: opp }) };
+  await call('gm_refresh', { league_id: 'L1' });
+  const a = await call('gm_league', { league_id: 'L1' });
+  check('playoff week: opponent comes from the bracket, not the stale pairing', a.matchup.opponent.roster_id === opp && a.matchup.opp_projected > 0 && a.playoff.status.stage === 'title' && a.strategy.label === 'Playoffs, round 1 of 2', `bracket ${opp}, stale ${staleOpp}`);
+  net.brackets = { L1: { w: [{ m: 1, r: 1, t1: opp, t2: bye, w: null, l: null }, { m: 2, r: 2, p: 1, t1: mine, t2: null, t2_from: { w: 1 }, w: null, l: null }], l: [] } };
+  await call('gm_refresh', { league_id: 'L1' });
+  const b = await call('gm_league', { league_id: 'L1' }), o = await call('gm_overview', {});
+  check('playoff bye: no opponent and no lineup chores', b.matchup.bye_week === true && b.matchup.label === 'First-round bye' && o.leagues.find(x => x.league_id === 'L1').matchup === null && !o.action_queue.some(x => x.league_id === 'L1' && ['lineup', 'injury'].includes(x.category)));
+  L1.league.settings.playoff_week_start = 15; net.brackets = null;
+  await call('gm_refresh', { league_id: 'L1' });
+  check('regular season: no playoff status', (await call('gm_league', { league_id: 'L1' })).playoff.status === null);
+}
 
 // ---- Zero-or-worse starters ----
 {
@@ -227,7 +301,15 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   const escalated = L2.rosters[6].starters.find(pid => !LOCKED_TEAMS.includes(players[pid].team));
   const target = L2.rosters[6].starters.find(pid => pid !== escalated && !LOCKED_TEAMS.includes(players[pid].team) && players[pid].position !== 'DEF' && players[pid].position !== 'K');
   players[target].injury_status = 'Questionable';
+  const espnDue = () => env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
   net.projStub.add(target);
+  await call('gm_refresh', { league_id: 'L2' });
+  {
+    const lu = (await call('gm_league', { league_id: 'L2' })).lineup;
+    const p = [...lu.current, ...lu.optimal, ...lu.bench].find(x => x?.id === target);
+    check('ESPN fills in when Sleeper has no projection', p.proj > 0 && p.value_source === 'projection' && p.proj_by.sleeper === null && p.proj_by.espn === p.proj, JSON.stringify(p.proj_by));
+  }
+  net.espnDrop.add(target); await espnDue(); // now neither source has him
   await call('gm_refresh', { league_id: 'L2' });
   const lu2 = (await call('gm_league', { league_id: 'L2' })).lineup;
   const c = [...lu2.current, ...lu2.optimal, ...lu2.bench].find(p => p?.id === target);
@@ -241,8 +323,107 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
   await call('gm_refresh', { league_id: 'L2' });
   const qNear = await qAlerts();
   check('Questionable starter <24h before kickoff alerts as important', qNear.length === 1 && qNear[0].severity === 'important' && qNear[0].category === 'injury', qNear[0]?.title);
-  net.kickoffHours = 72; net.projStub.delete(target); players[target].injury_status = null;
+  net.kickoffHours = 72; net.projStub.delete(target); net.espnDrop.delete(target); await espnDue(); players[target].injury_status = null;
   await call('gm_refresh', { league_id: 'L2' });
+}
+
+// ---- Game-day plan for Questionable starters ----
+{
+  const at = h => new Date(Date.UTC(2026, 11, 20, 18) + h * 3600e3).toISOString(); // hours from the Sunday 1 pm ET games
+  const P = (id, pos, value, h, extra = {}) => ({ id, name: id, pos: [pos], primary: pos, value, proj: value, kickoff: at(h), locked: false, inj: null, practice: null, ...extra });
+  const q = practice => ({ inj: 'Questionable', practice: { status: 'Questionable', practice } });
+  const run = (players, slots, optimal) => { const m = Object.fromEntries(players.map(p => [p.id, p])); return gamePlan({ slots, optimal, pool: Object.keys(m), pinfo: id => m[id] || null }); };
+
+  // Sunday night starter: the better backup plays early, so only the late one is still usable.
+  let g = run([P('star', 'WR', 15, 7, q('Limited Participation in Practice')), P('early', 'WR', 12, 0), P('late', 'WR', 8, 8)], ['WR'], ['star']);
+  check('plan: backup is the best player whose game has not started', g.plans[0].if_out.start[0].id === 'late' && g.plans[0].if_out.cost === 7);
+  check('plan: waiting beats switching when the odds support it', g.plans[0].verdict === 'hold' && g.plans[0].play_rate.pct === 67 && /start late \(8 proj\)/.test(planText(g.plans[0])), planText(g.plans[0]));
+  check('plan: check time is 90 minutes before kickoff', Date.parse(g.plans[0].player.kickoff) - Date.parse(g.plans[0].check_from) === 90 * 60e3);
+  g = run([P('star', 'WR', 13, 7, q('Did Not Participate In Practice')), P('early', 'WR', 12, 0), P('late', 'WR', 5, 8)], ['WR'], ['star']);
+  check('plan: switches when waiting is worth less on past play rates', g.plans[0].verdict === 'switch' && g.plans[0].switch_to[0].id === 'early' && g.plans[0].switch_gain === 2.8, planText(g.plans[0]));
+  g = run([P('star', 'WR', 13, 7, q('Did Not Participate In Practice')), P('early', 'WR', 12, 0)], ['WR'], ['star']);
+  check('plan: says so when nobody could replace him late', g.plans[0].verdict === 'no_backup' && /No one on your bench/.test(planText(g.plans[0])));
+  g = run([P('star', 'WR', 13, 7, { inj: 'Questionable' }), P('late', 'WR', 5, 8)], ['WR'], ['star']);
+  check('plan: no play rate is claimed before the official report', g.plans[0].play_rate === null && g.plans[0].official === false && g.plans[0].switch_gain === null);
+  check('plan: none for healthy or locked players', run([P('a', 'WR', 9, 0), P('b', 'WR', 5, 0)], ['WR'], ['a']).plans.length === 0 && run([P('a', 'WR', 9, 0, { ...q('Full'), locked: true })], ['WR'], ['a']).plans.length === 0);
+
+  // Thursday player in FLEX: move him to his own position so the FLEX stays open.
+  const pl = { thu: P('thu', 'WR', 12, -64), sun: P('sun', 'WR', 13, 0), mon: P('mon', 'RB', 14, 31), te: P('te', 'TE', 9, 0) };
+  const o = flexibleOrder(['RB', 'WR', 'TE', 'FLEX'], ['mon', 'sun', 'te', 'thu'], id => pl[id]);
+  check('slots: early player leaves the FLEX, same starters, all legal', o.order[1] === 'thu' && o.order[3] === 'sun' && o.swaps.length === 1 && [...o.order].sort().join() === 'mon,sun,te,thu');
+  check('slots: no advice for games close together', flexibleOrder(['WR', 'FLEX'], ['a', 'b'], id => ({ a: P('a', 'WR', 9, 1), b: P('b', 'WR', 9, 0) }[id])).swaps.length === 0);
+  check('slots: locked players are never moved', flexibleOrder(['WR', 'FLEX'], ['a', 'b'], id => ({ a: P('a', 'WR', 9, 20), b: P('b', 'WR', 9, 0, { locked: true }) }[id])).swaps.length === 0);
+}
+{
+  // End to end: a Doubtful starter is worth 0 and gets replaced.
+  const before = (await call('gm_league', { league_id: 'L1' })).lineup;
+  const star = before.optimal.find((p, i) => p && !p.locked && ['RB', 'WR'].includes(p.pos) && before.bench.concat(before.current).some(b => b && b.pos === p.pos && b.id !== p.id && b.proj > 0 && !before.optimal.some(x => x?.id === b.id)));
+  players[star.id].injury_status = 'Doubtful';
+  await call('gm_refresh', { league_id: 'L1' });
+  const lu = (await call('gm_league', { league_id: 'L1' })).lineup;
+  check('Doubtful player is not in the recommended lineup', !lu.optimal.some(p => p?.id === star.id) && Array.isArray(lu.game_plan.plans), star.name);
+  players[star.id].injury_status = null;
+  await env.DB.prepare('DELETE FROM alerts').run();
+  await call('gm_refresh', { league_id: 'L1' });
+}
+
+// ---- Outlook for the coming weeks ----
+{
+  check('outlook: the projection wins over a hot recent average', outlook('WR', { proj: 10.9, avg: 18, games: 6 }) === 10.9);
+  const gap = pos => outlook(pos, { proj: 12 }) - outlook(pos, { proj: 10 });
+  check('outlook: kicker, defense and QB gaps fade, kickers most', gap('K') < gap('QB') && gap('QB') < gap('DEF') && gap('DEF') < gap('WR'));
+  check('outlook: without a projection, hot kickers and defenses fall back to about average', outlook('K', { proj: null, avg: 14, games: 6 }) < 9.5 && outlook('DEF', { proj: 0, avg: 12, games: 6 }) < 7.5);
+  check('outlook: an injured star keeps most of his value', outlook('WR', { proj: 0, avg: 22, games: 7 }) > 17);
+  check('outlook: thin data is left alone, no data is 0', outlook('WR', { proj: null, avg: 9, games: 2 }) === 9 && outlook('WR', { proj: null, avg: 1, games: 8 }) === 1 && outlook('WR', { proj: null, avg: null, games: 0 }) === 0);
+}
+
+// ---- Track record of projected edges ----
+{
+  const p = (pos, proj, has_proj = true) => ({ pos, proj, has_proj });
+  check('track record: bins are contiguous and rise with the edge', Object.values(TRACK_RECORD).every(rows => rows[0][0] === 0 && rows.at(-1)[1] === null && rows.every((r, i) => !i || (r[0] === rows[i - 1][1] && r[2] > rows[i - 1][2]))));
+  check('track record: RB vs WR uses the flex table', trackRecord(p('RB', 14), p('WR', 10)).pct === 67 && trackRecord(p('WR', 10.5), p('TE', 10)).label === 'Coin flip');
+  check('track record: nothing claimed for untested pairs', trackRecord(p('QB', 20), p('WR', 10)) === null && trackRecord(p('WR', 10), p('WR', 0)) === null && trackRecord(p('WR', 10, false), p('WR', 5)) === null && trackRecord(p('WR', 5), p('WR', 9)) === null && trackRecord(p('WR', 9), null) === null);
+  const lu = (await call('gm_league', { league_id: 'L1' })).lineup;
+  check('track record: attached to lineup changes', lu.track_record.table.FLEX && lu.changes.every(c => 'track' in c), JSON.stringify(lu.changes.map(c => c.track?.pct ?? null)));
+}
+
+// ---- Two projection sources blended ----
+{
+  const ppr = { pass_yd: 0.04, rec: 1, rec_yd: 0.1, rec_td: 6, fgm_0_19: 3, fgm_20_29: 3, fgm_30_39: 3, fgm_50p: 5, xpm: 1, pts_allow_7_13: 4, pts_allow_14_20: 1, pts_allow_21_27: 0, pts_allow_35p: -4, sack: 1, def_td: 6, bonus_rec_te: 0.5, bonus_rec_yd_100: 3 };
+  const b = blendProjection({ rec: 5, rec_yd: 50 }, { rec: 7, rec_yd: 70 }, ppr, 'WR');
+  check('blend is the plain average of the two league-scored projections', b.sleeper === 10 && b.espn === 14 && b.proj === 12, JSON.stringify(b));
+  check('blend uses the only source available, or none', blendProjection(null, { rec: 7 }, ppr, 'WR').proj === 7 && blendProjection({ rec: 5 }, null, ppr, 'WR').proj === 5 && blendProjection(null, null, ppr, 'WR').proj === null);
+  check('stats ESPN lacks come from Sleeper; TE premium is re-derived from ESPN receptions', blendProjection({ rec: 4, bonus_rec_te: 4, bonus_rec_yd_100: 0.1 }, { rec: 6 }, ppr, 'TE').espn === 9.3);
+  check('kicker: ESPN under-40 bucket is not double counted with Sleeper distances', blendProjection({ fgm_20_29: 0.5, fgm_30_39: 0.5, fgm_50p: 0.2, xpm: 2 }, espnStatLine({ 80: 1, 74: 0.2, 86: 2 }, 'K'), ppr, 'K').espn === 6);
+  const d = espnStatLine({ 89: 0, 91: 0.2, 92: 0.2, 121: 0.2, 122: 0.2, 124: 0.1, 125: 0.1, 99: 3, 103: 0.1, 104: 0.1 }, 'DEF');
+  check('defense: ESPN tiers map to Sleeper tiers', Math.abs(d.pts_allow_14_20 - 0.35) < 1e-9 && Math.abs(d.pts_allow_21_27 - 0.25) < 1e-9 && d.pts_allow_35p === 0.2 && d.def_td === 0.2 && d.sack === 3);
+  check('ESPN empty stat line means no projection, not zero', espnStatLine({}, 'WR') === null);
+
+  // End to end: ESPN disagrees about two of my players (one known only by name).
+  const find = (lu, id) => [...lu.current, ...lu.optimal, ...lu.bench].find(p => p?.id === id);
+  const before = (await call('gm_league', { league_id: 'L1' })).lineup;
+  const base = find(before, MY.benchRb);
+  check('matching sources change nothing and are both shown', base.proj_by.sleeper === base.proj && base.proj_by.espn === base.proj, JSON.stringify(base.proj_by));
+  net.espnScale[MY.benchRb] = 0.2; net.espnUnknown.add(MY.benchRb);
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
+  await call('gm_refresh', { league_id: 'L1' });
+  const L = await call('gm_league', { league_id: 'L1' }), rb = find(L.lineup, MY.benchRb);
+  check('a player missing from the ID map is matched by name, position and team', rb.proj_by.espn != null && rb.proj_by.espn < base.proj_by.espn);
+  check('projection is the average of both sources', Math.abs(rb.proj - (rb.proj_by.sleeper + rb.proj_by.espn) / 2) <= 0.11, `${rb.proj} from ${JSON.stringify(rb.proj_by)}`);
+  check('lineup reports whether each source alone prefers it', L.lineup.source_check && L.lineup.source_check.agree === (L.lineup.source_check.sleeper > 0 && L.lineup.source_check.espn > 0), JSON.stringify(L.lineup.source_check));
+  check('both projection sources are credited with timestamps', L.sources.projections_espn.used && L.sources.projections_espn.fetched_at && /ESPN/.test(L.sources.projections_espn.name));
+  // An ESPN outage keeps the last copy; a copy over a day old is ignored.
+  net.fail.add('lm-api-reads');
+  await env.DB.prepare("UPDATE kv SET updated_at = ? WHERE k LIKE 'proj_espn:%'").bind(new Date(Date.now() - 2 * 3600e3).toISOString()).run();
+  const r = await call('gm_refresh', { league_id: 'L1' });
+  const kept = find((await call('gm_league', { league_id: 'L1' })).lineup, MY.benchRb);
+  check('ESPN outage: reported, last copy still used', r.failed.some(f => f.step === 'espn_projections') && kept.proj === rb.proj);
+  await env.DB.prepare("UPDATE kv SET updated_at = ? WHERE k LIKE 'proj_espn:%'").bind(new Date(Date.now() - 25 * 3600e3).toISOString()).run();
+  const old = await call('gm_league', { league_id: 'L1' });
+  check('ESPN copy over a day old is ignored', find(old.lineup, MY.benchRb).proj === base.proj && !old.sources.projections_espn.used && old.lineup.source_check === null);
+  net.fail.clear(); delete net.espnScale[MY.benchRb]; net.espnUnknown.clear();
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'proj_espn:%'").run();
+  await call('gm_refresh', { league_id: 'L1' });
 }
 
 // ---- Manual refresh retrieves updates (acceptance 6) ----

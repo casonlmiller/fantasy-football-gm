@@ -4,6 +4,11 @@ import { kvGet, blobGet, snapshotsForLeague, getSettings, activeLeagues } from '
 import { fantasyPoints, optimizeLineup, starterSlots, eligible, scoringFormat, percentile, mean, stdev, r1, slotLabel } from './scoring.js';
 import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
+import { blendProjection } from './projections.js';
+import { minutesSince } from './time.js';
+import { playoffStatus, lastWeekStakes, stakesText } from './playoffs.js';
+import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
+import { gamePlan, planText } from './gameplan.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -23,7 +28,7 @@ export async function loadShared(env) {
   const [state, settings, players] = await Promise.all([kvGet(env, 'nfl_state'), getSettings(env), blobGet(env, 'players', {})]);
   const me = env.USER?.sleeper_user || null; // whose team "my roster" means
   const sc = seasonContext(state);
-  const [proj, games, schedule, usage, trending, wx, news, practice, xfp] = await Promise.all([
+  const [proj, games, schedule, usage, trending, wx, news, practice, xfp, espnProj] = await Promise.all([
     sc.week ? blobGet(env, `proj:${sc.season}:${sc.week}`, {}) : {},
     sc.week ? kvGet(env, `games:${sc.season}:${sc.week}`, []) : [],
     kvGet(env, `schedule:${sc.season}`, []),
@@ -33,9 +38,11 @@ export async function loadShared(env) {
     blobGet(env, 'news', {}),
     sc.week ? kvGet(env, `practice:${sc.season}:${sc.week}`, {}) : {},
     blobGet(env, `xfp:${sc.season}`, {}),
+    sc.week ? blobGet(env, `proj_espn:${sc.season}:${sc.week}`, {}) : {},
   ]);
   const meta = {
     proj: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj:${sc.season}:${sc.week}`).first(),
+    espnProj: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`proj_espn:${sc.season}:${sc.week}`).first(),
     players: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind('players').first(),
     games: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`games:${sc.season}:${sc.week}`).first(),
   };
@@ -45,7 +52,9 @@ export async function loadShared(env) {
     practice: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`practice:${sc.season}:${sc.week}`).first(),
     xfp: await env.DB.prepare('SELECT updated_at FROM kv WHERE k = ?').bind(`xfp:${sc.season}`).first(),
   };
-  return { state, sc, settings, players, me, proj: proj || {}, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
+  // A second source that stopped updating is worse than none: ignore it after a day.
+  const espnFresh = !!meta.espnProj && minutesSince(meta.espnProj.updated_at) < 24 * 60;
+  return { state, sc, settings, players, me, proj: proj || {}, espnProj: (espnFresh && espnProj) || {}, espnFresh, games: games || [], schedule: schedule || [], usage: usage || {}, trending: trending || [],
     wx: wx || {}, news: news || {}, practice: practice || {}, xfp: xfp || {}, meta };
 }
 
@@ -147,21 +156,24 @@ export async function buildContext(env, leagueId, shared) {
     const g = team ? teamGame[team] : null;
     const bye = scheduleKnown && team ? !teamsPlaying.has(team) : false;
     const locked = !!(g && (g.state !== 'pre' || (g.kickoff && Date.parse(g.kickoff) <= now)));
-    let projPts = pr?.s ? fantasyPoints(pr.s, scoring, primary, { actual: false }) : null;
+    const blend = blendProjection(pr?.s, shared.espnProj?.[pid], scoring, primary);
+    let projPts = blend.proj;
     const out = OUT_STATUSES.has(inj) || (!team && primary !== 'DEF');
     if (projPts !== null && (bye || out)) projPts = 0;
     const log = ptsLog[pid] || [];
     const played = log.filter(x => x && x.g).map(x => x.p);
     const recent = played.slice(-6);
-    const sorted = played.slice(-10).sort((a, b) => a - b);
     const avg = recent.length ? r1(mean(recent)) : null;
     const info = {
       id: pid, name: p.n || pr?.n || pid, pos, primary, team, inj, inj_body: p.ib || null, inj_notes: p.in || null,
       age: p.age ?? null, exp: p.exp ?? null, depth: p.dc ?? null, news_updated: p.nu ?? null,
       proj: projPts === null ? null : r1(projPts), has_proj: projPts !== null,
+      // What each source says on its own (proj is their average when both have one).
+      proj_by: projPts === null || bye || out ? null : { sleeper: r1(blend.sleeper), espn: r1(blend.espn) },
       // No projection (Sleeper sometimes publishes an empty stub row, e.g. for a Questionable
       // player): fall back to the recent per-game average rather than treating the player as 0.
-      value: projPts ?? (bye || out ? 0 : (avg ?? 0)),
+      // Doubtful counts as 0: none of the 129 players listed Doubtful since 2024 played (see gameplan.js).
+      value: inj === 'Doubtful' ? 0 : projPts ?? (bye || out ? 0 : (avg ?? 0)),
       value_source: projPts !== null ? 'projection' : (bye || out ? 'none' : (avg != null ? 'recent_avg' : 'none')),
       bye, locked, out,
       kickoff: g?.kickoff || null, opp: g ? `${g.is_home ? 'vs' : '@'} ${g.opp}` : (pr?.opp ? `vs ${pr.opp}` : null), game_state: g?.state || null,
@@ -171,9 +183,9 @@ export async function buildContext(env, leagueId, shared) {
       scored_at: locked && !bye ? scoredAt : null,
       ...gameContext(pid, primary, team, g, bye, usage[pid]),
       market: marketValues[pid] ? { value: marketValues[pid].v, rank: marketValues[pid].rank, pos_rank: marketValues[pid].pos_rank, trend: marketValues[pid].trend } : null,
-      games: played.length, avg, ros: avg ?? (projPts ?? 0),
-      floor: sorted.length >= 3 ? r1(percentile(sorted, 0.25)) : null,
-      ceiling: sorted.length >= 3 ? r1(percentile(sorted, 0.75)) : null,
+      games: played.length, avg, ros: r1(outlook(primary, { proj: projPts, avg, games: played.length })),
+      // Likely range around the projection: half of actual scores land inside (calibration.js).
+      floor: likelyRange(primary, projPts)?.[0] ?? null, ceiling: likelyRange(primary, projPts)?.[1] ?? null,
       last: log.slice(-5).map(x => (x ? (x.g ? x.p : null) : null)),
       owner_roster_id: owner[pid] ?? null,
       usage: usage[pid] || null,
@@ -186,6 +198,8 @@ export async function buildContext(env, leagueId, shared) {
 
   return {
     leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner, market, marketAt,
+    playoffs: playoffStatus({ mode: sc.mode, week, settings: league.settings, winners: snaps.bracket?.data, losers: snaps.lbracket?.data, rosterId: myRoster?.roster_id }),
+    trading: tradeWindow({ mode: sc.mode, week, settings: league.settings, games }),
     scheduleKnown, settingsL: league.settings || {}, formatTags: scoringFormat(scoring, league.roster_positions || []),
     leagueType: ({ 0: 'Redraft', 1: 'Keeper', 2: 'Dynasty' })[league.settings?.type] || 'Redraft',
   };
@@ -204,9 +218,6 @@ export function lineupFor(ctx, roster, valueKey = 'value', poolOverride) {
 function valueOf(p, key) {
   if (key === 'value') return p.value;
   if (key === 'ros') return p.out && p.inj === 'IR' ? 0 : p.ros;
-  const usable = p.has_proj || p.value_source === 'recent_avg';
-  if (key === 'floor') return usable ? (p.floor ?? p.value * 0.7) * (p.value ? 1 : 0) : 0;
-  if (key === 'ceiling') return usable ? (p.ceiling ?? p.value * 1.3) * (p.value ? 1 : 0) : 0;
   return 0;
 }
 
@@ -214,21 +225,18 @@ export function card(ctx, pid) {
   const p = ctx.pinfo(pid);
   if (!p) return null;
   return { id: p.id, name: p.name, pos: p.primary, team: p.team, inj: p.inj, proj: p.proj, avg: p.avg, floor: p.floor, ceiling: p.ceiling,
-    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, value_source: p.value_source, games: p.games,
+    opp: p.opp, kickoff: p.kickoff, locked: p.locked, bye: p.bye, last: p.last, age: p.age, has_proj: p.has_proj, proj_by: p.proj_by, value_source: p.value_source, games: p.games,
     actual: p.actual, game_status: p.game_status,
     implied: p.implied, spread: p.spread, total: p.total, wx: p.wx, practice: p.practice, xfp: p.xfp, snap_trend: p.snap_trend,
     news: p.news ? { headline: p.news.headline, published: p.news.published, link: p.news.link } : null,
     market: p.market?.value ?? null, flags: p.flags };
 }
 
-/** Lineup analysis for my team (current vs optimal + safe/upside variants). */
+/** Lineup analysis for my team (current vs optimal). */
 export function lineupAnalysis(ctx, opponentProjected) {
   const r = ctx.myRoster;
   if (!r || !ctx.week) return null;
   const opt = lineupFor(ctx, r, 'value');
-  const safe = lineupFor(ctx, r, 'floor');
-  const upside = lineupFor(ctx, r, 'ceiling');
-  const sumBy = (ids, k) => r1(ids.reduce((t, pid) => t + (pid && pid !== '0' ? (ctx.pinfo(pid)?.[k] ?? 0) : 0), 0));
   const issues = [];
   ctx.slots.forEach((slot, i) => {
     const pid = opt.current[i];
@@ -238,10 +246,13 @@ export function lineupAnalysis(ctx, opponentProjected) {
     if (p.bye) issues.push({ type: 'bye', severity: 'critical', slot, player: pid, text: `${p.name} is on bye` });
     else if (p.out) issues.push({ type: 'out', severity: 'critical', slot, player: pid, text: `${p.name} is ${p.inj || 'not on an NFL roster'}` });
     else {
-      if (RISK_STATUSES.has(p.inj)) issues.push({ type: 'risk', severity: p.inj === 'Doubtful' ? 'important' : 'info', slot, player: pid, text: `${p.name} is ${p.inj}` });
+      if (RISK_STATUSES.has(p.inj)) issues.push({ type: 'risk', severity: p.inj === 'Doubtful' ? 'important' : 'info', slot, player: pid, text: `${p.name} is ${p.inj}${p.inj === 'Doubtful' ? ' (counted as 0: no player listed Doubtful has played since 2024)' : ''}` });
       if (!p.has_proj) issues.push({ type: 'noproj', severity: 'info', slot, player: pid, text: `No projection available for ${p.name}${p.value_source === 'recent_avg' ? ` (using recent average, ${p.avg})` : ''}` });
     }
   });
+  // Would each projection source, on its own, also prefer the recommended lineup over the current one?
+  const bySource = (ids, src) => ids.reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p ? (p.value ? p.proj_by?.[src] ?? p.value : 0) : 0); }, 0);
+  const sourceCheck = opt.gain >= 0.05 && ctx.shared.espnFresh ? Object.fromEntries(['sleeper', 'espn'].map(s => [s, r1(bySource(opt.optimal, s) - bySource(opt.current, s))])) : null;
   const margin = opponentProjected != null ? r1(opt.optimal_total - opponentProjected) : null;
   let posture = null;
   if (margin != null) {
@@ -251,23 +262,22 @@ export function lineupAnalysis(ctx, opponentProjected) {
     slots: ctx.slots.map(slotLabel), raw_slots: ctx.slots,
     current: opt.current.map(pid => (pid === '0' ? null : card(ctx, pid))),
     optimal: opt.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))),
-    bench: activePool(r).filter(pid => !opt.optimal.includes(pid)).map(pid => card(ctx, pid)).sort((a, b) => (b.proj ?? -1) - (a.proj ?? -1)),
+    // Everyone not in the CURRENT lineup, including players recommended to start (marked in `changes`).
+    bench: activePool(r).filter(pid => !opt.current.includes(pid)).map(pid => card(ctx, pid)).sort((a, b) => (b.proj ?? -1) - (a.proj ?? -1)),
     ir: (r.reserve || []).map(pid => card(ctx, pid)), taxi: (r.taxi || []).map(pid => card(ctx, pid)),
     current_total: opt.current_total, optimal_total: opt.optimal_total, gain: opt.gain,
-    changes: opt.changes.map(c => ({ start: card(ctx, c.start), bench: c.bench ? card(ctx, c.bench) : null, gain: c.gain })),
+    source_check: sourceCheck ? { ...sourceCheck, agree: sourceCheck.sleeper > 0 && sourceCheck.espn > 0 } : null,
+    changes: opt.changes.map(c => { const start = card(ctx, c.start), bench = c.bench ? card(ctx, c.bench) : null; return { start, bench, gain: c.gain, track: trackRecord(start, bench) }; }),
+    track_record: { table: TRACK_RECORD, note: TRACK_NOTE },
     moves: opt.moves.map(m => ({ slot: slotLabel(m.slot), raw_slot: m.slot, index: m.index, out: m.out ? card(ctx, m.out) : null, in: m.in ? card(ctx, m.in) : null, moved: m.moved, gain: m.gain })),
     // The lineup must be set before the FIRST kickoff among every player the changes touch.
     act_by: opt.moves.flatMap(m => [m.out, m.in]).filter(Boolean).map(pid => ctx.pinfo(pid)).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort()[0] || null,
     locked: opt.locked, issues,
-    variants: {
-      safe: { starters: safe.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), floor_total: sumBy(safe.optimal, 'floor'), proj_total: sumBy(safe.optimal, 'proj') },
-      upside: { starters: upside.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))), ceiling_total: sumBy(upside.optimal, 'ceiling'), proj_total: sumBy(upside.optimal, 'proj') },
-      note: 'Floor/ceiling = 25th/75th percentile of each player\'s own weekly scores this season (min. 3 games), in your league\'s scoring. This describes past variance; it is not a win-probability model.',
-    },
+    game_plan: gamePlan({ slots: ctx.slots, optimal: opt.optimal, pool: activePool(r), pinfo: ctx.pinfo }),
     posture, projected_margin: margin,
-    posture_note: posture === 'underdog' ? 'Projected to lose by 10+: the upside lineup raises your ceiling, at the cost of a lower floor.'
-      : posture === 'favored' ? 'Projected to win by 10+: favour the safe lineup when choices are close.'
-      : posture === 'close' ? 'Close matchup: start the highest projection; use floor/ceiling only to break near-ties.' : null,
+    posture_note: posture === 'underdog' ? 'Projected to lose by 10+. Still start the highest projections: in backtests, chasing upside did not produce more big weeks or wins.'
+      : posture === 'favored' ? 'Projected to win by 10+. Still start the highest projections: in backtests, "safe" lineups were not safer.'
+      : posture === 'close' ? 'Close matchup: start the highest projections.' : null,
   };
 }
 
@@ -291,18 +301,22 @@ export function matchupInfo(ctx) {
   const me = ctx.myRoster;
   if (!me || !m.length) return null;
   const mine = m.find(x => x.roster_id === me.roster_id);
-  if (!mine || mine.matchup_id == null) return { bye_week: true };
-  const opp = m.find(x => x.matchup_id === mine.matchup_id && x.roster_id !== me.roster_id);
-  const oppRoster = ctx.rosters.find(r => r.roster_id === opp?.roster_id);
+  // In the playoffs the bracket decides the pairing: Sleeper's weekly matchups can still show the old
+  // regular-season pairing early in the week.
+  const po = ctx.playoffs;
+  if (po?.plays === false || (!po?.opponent && (!mine || mine.matchup_id == null))) return { bye_week: true, label: po?.label || null };
+  if (po?.stage === 'waiting' || !mine) return { week: ctx.week, opponent: null, label: po?.label || null };
+  const opp = po?.opponent ? m.find(x => x.roster_id === po.opponent) : m.find(x => x.matchup_id === mine.matchup_id && x.roster_id !== me.roster_id);
+  const oppRoster = ctx.rosters.find(r => r.roster_id === (po?.opponent ?? opp?.roster_id));
   const projOf = starters => r1((starters || []).reduce((t, pid) => t + (ctx.pinfo(pid)?.proj ?? 0), 0));
   const remainingOf = starters => r1((starters || []).reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p && !p.locked ? (p.proj ?? 0) : 0); }, 0));
   return {
-    week: ctx.week, opponent: oppRoster ? { roster_id: oppRoster.roster_id, team: ctx.teamName(oppRoster), manager: ctx.managerName(oppRoster) } : null,
+    week: ctx.week, label: po?.label || null, opponent: oppRoster ? { roster_id: oppRoster.roster_id, team: ctx.teamName(oppRoster), manager: ctx.managerName(oppRoster) } : null,
     my_points: r1(mine.points ?? 0), opp_points: r1(opp?.points ?? 0),
     my_projected: projOf(mine.starters), opp_projected: projOf(opp?.starters),
     my_remaining_projection: remainingOf(mine.starters), opp_remaining_projection: remainingOf(opp?.starters),
     opp_starters: (opp?.starters || []).map(pid => (pid === '0' ? null : card(ctx, pid))),
-    note: 'Projected totals add Sleeper\'s weekly projections (unofficial endpoint) scored with your league settings. Points already scored come from Sleeper matchups.',
+    note: 'Projected totals average Sleeper\'s and ESPN\'s weekly projections (unofficial endpoints), scored with your league settings. Points already scored come from Sleeper matchups.',
   };
 }
 
@@ -343,15 +357,21 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     const options = full ? droppable : [null];
     for (const d of options) {
       const newPool = [...pool.filter(x => x !== d?.id), f.id];
-      const w = ctx.week ? lineupFor(ctx, r, 'value', newPool).optimal_total - baseW : 0;
+      const wk = ctx.week ? lineupFor(ctx, r, 'value', newPool) : null;
+      const w = wk ? wk.optimal_total - baseW : 0;
       const ro = lineupFor(ctx, r, 'ros', newPool).optimal_total - baseR;
       const score = 0.6 * ro + 0.4 * w;
-      if (!best || score > best.score) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), score: r1(score) };
+      if (!best || score > best.score) best = { drop: d, week_gain: r1(w), ros_gain: r1(ro), score: r1(score), lineup: wk?.optimal };
     }
     if (!best || best.score <= 0.2) continue;
     const reasons = [];
     if (best.week_gain > 0.5) reasons.push(`+${best.week_gain} projected points in this week's optimal lineup`);
-    if (best.ros_gain > 0.5) reasons.push(`+${best.ros_gain} pts/week to your best lineup on recent per-game averages`);
+    if (best.ros_gain > 0.5) reasons.push(`+${best.ros_gain} pts/week to your best lineup in the coming weeks`);
+    // Who he would replace in this week's lineup, and how often an edge that size has paid off.
+    const out1 = best.lineup?.includes(f.id) ? [...optimalNow].filter(x => x !== '0' && !best.lineup.includes(x)) : [];
+    const replaces = out1.length === 1 ? card(ctx, out1[0]) : null;
+    const track = replaces ? trackRecord(card(ctx, f.id), replaces) : null;
+    if (track) reasons.push(`${track.label.toLowerCase()} over ${replaces.name} this week: an edge this size won ${track.pct}% of the time`);
     if (injuredStarterPos.has(f.primary)) reasons.push(`covers an injured, bye-week or empty ${f.primary} starter spot`);
     if (trend[f.id]) reasons.push(`${trend[f.id].toLocaleString('en-US')} Sleeper adds in the last 24h`);
     if (f.usage?.length) {
@@ -367,7 +387,7 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
       bid = { low: Math.max(1, Math.round(faab.remaining * pct[0] / 100)), high: Math.max(1, Math.round(faab.remaining * pct[1] / 100)), basis: 'Heuristic tiers by value score, as % of your remaining FAAB. No market/bid data is available.' };
     }
     out.push({ player: card(ctx, f.id), drop: best.drop ? card(ctx, best.drop.id) : null, week_gain: best.week_gain, ros_gain: best.ros_gain, score: best.score,
-      reasons, faab_bid: bid, trending_adds: trend[f.id] || 0, usage: f.usage || null });
+      replaces, track, reasons, faab_bid: bid, trending_adds: trend[f.id] || 0, usage: f.usage || null });
   }
   out.sort((a, b) => b.score - a.score);
   return {
@@ -375,7 +395,7 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     waiver_type: ({ 0: 'Rolling', 1: 'Reverse standings', 2: 'FAAB' })[ctx.settingsL.waiver_type] ?? 'Unknown',
     waiver_priority: r.settings?.waiver_position ?? null,
     waiver_schedule_note: waiverScheduleNote(ctx.settingsL),
-    method: 'Score = 0.6 × rest-of-season gain + 0.4 × this-week gain, both measured as the change in your optimal lineup total (league scoring) after adding the player and dropping the best drop candidate. "Available" means not on any roster; the API does not say whether a player is on waivers or a free agent.',
+    method: 'Score = 0.6 × rest-of-season gain + 0.4 × this-week gain, both measured as the change in your optimal lineup total (league scoring) after adding the player and dropping the best drop candidate. Rest of season uses the current projection, which predicted the next four games better than recent averages in our backtest (QB, K and DEF gaps are shrunk because they fade fastest); players without one use a toned-down recent average. "Available" means not on any roster; the API does not say whether a player is on waivers or a free agent.',
   };
 }
 function waiverScheduleNote(s) {
@@ -385,6 +405,21 @@ function waiverScheduleNote(s) {
 }
 
 // ---------- Trades ----------
+/**
+ * Can this league still trade? Sleeper closes trading when the last game of the deadline week ends
+ * (support.sleeper.com article 2435411; in 7 real league seasons the last trades came during that week).
+ * Sleeper stores "no deadline" as a week past the season (99).
+ */
+export function tradeWindow({ mode, week, settings = {}, games = [] }) {
+  const deadline = +settings.trade_deadline || null;
+  const real = deadline && deadline <= 18 ? deadline : null;
+  if (settings.disable_trades) return { open: false, deadline_week: real, note: 'The commissioner has turned trading off in this league.' };
+  if (!real) return { open: true, deadline_week: null, note: null };
+  const over = mode === 'postseason' || (mode === 'regular' && (week > real || (week === real && games.length > 0 && games.every(g => g.state === 'post'))));
+  if (over) return { open: false, deadline_week: real, note: `Trading closed after the last game of week ${real}. No more trades this season.` };
+  return { open: true, deadline_week: real, last_week: mode === 'regular' && week === real,
+    note: mode === 'regular' && week === real ? `Last chance to trade: the deadline is the end of this week's final game (week ${real}).` : `Trade deadline: the end of week ${real}'s final game.` };
+}
 function rosterAfter(roster, give, get) {
   const pool = activePool(roster).filter(p => !give.includes(p)).concat(get);
   return pool;
@@ -413,8 +448,8 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
   };
   const mine = side(me, give, get), theirs = side(them, get, give);
   let verdict, why = [];
-  if (mine.ros_delta >= 1 && (mine.week_delta ?? 0) >= -3) { verdict = 'Accept'; why.push(`Raises your best-lineup average by ${mine.ros_delta} pts/week.`); }
-  else if (mine.ros_delta <= -1) { verdict = 'Decline'; why.push(`Lowers your best-lineup average by ${Math.abs(mine.ros_delta)} pts/week.`); }
+  if (mine.ros_delta >= 1 && (mine.week_delta ?? 0) >= -3) { verdict = 'Accept'; why.push(`Raises your best lineup by ${mine.ros_delta} pts/week.`); }
+  else if (mine.ros_delta <= -1) { verdict = 'Decline'; why.push(`Lowers your best lineup by ${Math.abs(mine.ros_delta)} pts/week.`); }
   else { verdict = 'Negotiate'; why.push(`Roughly neutral for you (${mine.ros_delta >= 0 ? '+' : ''}${mine.ros_delta} pts/week); ask for a small add-on.`); }
   if (mine.week_delta != null && mine.week_delta < -3) why.push(`Costs ${Math.abs(mine.week_delta)} projected points this week.`);
   if (theirs.ros_delta < -2) why.push(`It costs them ${Math.abs(theirs.ros_delta)} pts/week, so they are unlikely to accept as-is.`);
@@ -434,11 +469,12 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
     why.push(`Trade market (FantasyCalc, ${market.format}): you give ${market.give.toLocaleString('en-US')} in value and get ${market.get.toLocaleString('en-US')} (${market.diff >= 0 ? '+' : ''}${market.diff_pct}%).`);
     if (market.diff_pct <= -25) risks.push(`By trade-market value you give up about ${Math.abs(market.diff_pct)}% more than you get.`);
   }
+  if (!ctx.trading.open) why.unshift(`${ctx.trading.note} This verdict is for reference only.`);
   return {
-    partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
+    trading: ctx.trading, partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
     give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks,
     you: mine, them: theirs, verdict, reasons: why, risks, market,
-    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) recent per-game averages (last ≤6 games, league scoring) as the rest-of-season proxy. Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
+    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) an outlook for the coming weeks: the current projection (QB, K and DEF pulled toward average, as their gaps fade), or a toned-down recent average for players without one (bye, injured). Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
   };
 }
 
@@ -455,7 +491,8 @@ export function marketCompare(ctx, give, get) {
 export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
   const me = ctx.myRoster;
   if (!me) return { proposals: [] };
-  const top = (roster, n) => activePool(roster).map(p => ctx.pinfo(p)).filter(p => p && p.games >= 2 && !p.out).sort((a, b) => b.ros - a.ros).slice(0, n);
+  if (!ctx.trading.open) return { proposals: [], trading: ctx.trading, method: ctx.trading.note };
+  const top = (roster, n) => activePool(roster).map(p => ctx.pinfo(p)).filter(p => p && p.games >= 2 && !p.out && !['K', 'DEF'].includes(p.primary)).sort((a, b) => b.ros - a.ros).slice(0, n);
   const mine = top(me, 12);
   const proposals = [];
   for (const them of ctx.rosters) {
@@ -465,7 +502,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
     for (const a of mine) for (const b of theirs) {
       if (a.primary === b.primary) continue;
       const ev = evaluateTrade(ctx, them.roster_id, [a.id], [b.id]);
-      if (ev.you.ros_delta >= 0.8 && ev.them.ros_delta >= 0) {
+      if (ev.you.ros_delta >= 0.8 && ev.them.ros_delta >= 0.3) {
         found.push({ ev, a, b, key: Math.min(ev.you.ros_delta, ev.them.ros_delta + 0.5) + ev.you.ros_delta * 0.25 });
       }
     }
@@ -483,7 +520,7 @@ export function tradeFinder(ctx, { maxPerPartner = 2, limit = 8 } = {}) {
     }
   }
   proposals.sort((x, y) => y.your_gain + y.their_gain - (x.your_gain + x.their_gain));
-  return { proposals: proposals.slice(0, limit), method: '1-for-1 swaps across positions where both teams\' optimal lineups improve on recent per-game averages. Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
+  return { proposals: proposals.slice(0, limit), trading: ctx.trading, method: '1-for-1 swaps across positions (no kickers or defenses: similar ones are usually free on waivers) where both teams\' optimal lineups improve on the outlook for the coming weeks (current projections; toned-down recent averages for players without one). Mutual lineup gain makes an offer plausible; it does not prove a manager will accept.' };
 }
 
 // ---------- Standings, playoff odds, league intelligence ----------
@@ -508,8 +545,9 @@ export function playoffOdds(ctx, sims = 4000) {
     params[r.roster_id] = { mu: h.length ? mean(h) : (mean(allScores) || 100), sd: h.length >= 4 ? stdev(h) : leagueSd };
   }
   const table = teamTable(ctx);
+  const stakes = weeks.length === 1 && ctx.myRoster ? lastWeekStakes({ table, games: sched[weeks[0]], rosterId: ctx.myRoster.roster_id, spots: nPlayoff, settings: L }) : null;
   if (!weeks.length || !allScores.length) {
-    return { available: false, reason: !allScores.length ? 'No completed weeks yet.' : 'Regular season complete or schedule unavailable.', teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: null })) };
+    return { available: false, reason: !allScores.length ? 'No completed weeks yet.' : ctx.playoffs || ctx.week >= playoffStart ? 'The regular season is over.' : 'Schedule unavailable.', teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: null })) };
   }
   const rand = rng(12345);
   const normal = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -527,7 +565,7 @@ export function playoffOdds(ctx, sims = 4000) {
     for (const rid of order) winsSum[rid] += w[rid];
   }
   return {
-    available: true, sims, weeks_simulated: weeks, playoff_teams: nPlayoff, playoff_week_start: playoffStart,
+    available: true, sims, stakes: stakesText(stakes), weeks_simulated: weeks, playoff_teams: nPlayoff, playoff_week_start: playoffStart,
     teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: Math.round(100 * made[t.roster_id] / sims), proj_wins: r1(winsSum[t.roster_id] / sims) })),
     assumptions: [
       `Each team's weekly score ~ Normal(mean, SD) of its completed weeks this season (SD falls back to the league-wide SD of ${r1(leagueSd)} with fewer than 4 games).`,
@@ -578,12 +616,27 @@ export function strategy(ctx, odds, table, strength) {
   const leagueDepth = Object.values(strength.teams).map(t => POS_GROUPS.reduce((s, p) => s + (t.by_pos[p]?.depth || 0), 0)).sort((a, b) => a - b);
   const depthRank = leagueDepth.filter(d => d > benchDepth).length + 1;
   let label, advice = [];
-  if (pct == null) { label = ctx.sc.mode === 'offseason' ? 'Offseason' : 'Early season'; advice.push('Not enough completed weeks for playoff odds; prioritise lineup quality and high-upside waiver adds.'); }
-  else if (pct >= 70) { label = 'Contender'; advice.push('Prioritise starting-lineup quality; consolidate depth into stronger starters.'); }
+  const po = ctx.playoffs;
+  if (po) {
+    label = po.label;
+    const dynasty = ctx.leagueType !== 'Redraft';
+    if (po.stage === 'bye') advice.push('You have no game this week, so your lineup does not count. Use the week to add backups and next week\'s defense.');
+    else if (po.stage === 'waiting') advice.push('Sleeper has not set your next playoff game yet. Keep your lineup ready.');
+    else if (po.title_hopes) advice.push(`${po.stage === 'final' ? 'This is the championship.' : 'Lose and your title run ends.'} Start your highest projections and check every Questionable starter before kickoff.`);
+    else {
+      advice.push(po.stage === 'placement' ? 'The title is out of reach, but this week still decides your final place.' : po.plays === false ? 'Your season is over: no more games that count.' : 'The title is out of reach. Check your league\'s rules for what the consolation games decide.');
+      if (dynasty) advice.push('Use bench spots on young players who could help next season rather than one-week fill-ins.');
+    }
+  }
+  else if (ctx.week && ctx.week >= (ctx.settingsL.playoff_week_start || 99)) { label = 'Playoffs'; advice.push('The fantasy playoffs have started. Check your bracket in Sleeper.'); }
+  else if (pct == null) { label = ctx.sc.mode === 'offseason' ? 'Offseason' : 'Early season'; advice.push('Not enough completed weeks for playoff odds; prioritise lineup quality and high-upside waiver adds.'); }
+  else if (pct >= 70) { label = 'Contender'; advice.push(`Prioritise starting-lineup quality${ctx.trading.open ? '; consolidate depth into stronger starters' : ': pick up backups for your key starters'}.`); }
   else if (pct >= 30) { label = 'Bubble'; advice.push('Prioritise immediate wins: maximise this week\'s projection and stream favourable matchups.'); }
-  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? 'Consider selling older producers for younger players and picks.' : 'Take on more variance: high-upside adds and lineups.'); }
-  if (depthRank <= Math.ceil(table.length / 3)) advice.push('Your bench is among the deepest in the league: look for 2-for-1 consolidation trades.');
+  else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? (ctx.trading.open ? 'Consider selling older producers for younger players and picks.' : 'Use bench spots on young players now; sell older producers once trading reopens after the season.') : 'Use waivers on players who could earn a bigger role; keep starting your highest projections.'); }
+  if (depthRank <= Math.ceil(table.length / 3)) advice.push(`Your bench is among the deepest in the league${ctx.trading.open ? ': look for 2-for-1 consolidation trades' : ''}.`);
   if (depthRank > table.length - Math.ceil(table.length / 3)) advice.push('Your bench is thin: prioritise waiver adds for injury insurance.');
+  if (odds?.stakes) advice.unshift(odds.stakes);
+  if (ctx.trading.last_week) advice.unshift(ctx.trading.note);
   if (myStr?.weaknesses.length) advice.push(`Weakest starting group vs league median: ${myStr.weaknesses.join(', ')}.`);
   return { label, playoff_pct: pct ?? null, advice, bench_depth_rank: depthRank };
 }
@@ -645,18 +698,19 @@ export async function leagueDashboard(env, leagueId, shared) {
     league: {
       id: ctx.leagueId, name: ctx.league.name, season: ctx.league.season, status: ctx.league.status, total_rosters: ctx.league.total_rosters,
       type: ctx.leagueType, format: ctx.formatTags, roster_positions: ctx.league.roster_positions, scoring_settings: ctx.scoring,
-      playoff_week_start: ctx.settingsL.playoff_week_start, playoff_teams: ctx.settingsL.playoff_teams, trade_deadline: ctx.settingsL.trade_deadline,
+      playoff_week_start: ctx.settingsL.playoff_week_start, playoff_teams: ctx.settingsL.playoff_teams, trade_deadline: ctx.settingsL.trade_deadline, trading: ctx.trading,
       waiver_type: waivers.waiver_type, waiver_budget: ctx.settingsL.waiver_budget, sleeper_url: sleeperLeagueUrl(ctx.leagueId),
     },
     me: ctx.myRoster ? { roster_id: ctx.myRoster.roster_id, team: ctx.teamName(ctx.myRoster) } : null,
     season: ctx.sc, standings: table.map(t => ({ ...t, playoff_pct: odds.teams?.find(o => o.roster_id === t.roster_id)?.playoff_pct ?? null, proj_wins: odds.teams?.find(o => o.roster_id === t.roster_id)?.proj_wins ?? null,
       strengths: strength.teams[t.roster_id]?.strengths || [], weaknesses: strength.teams[t.roster_id]?.weaknesses || [] })),
-    matchup, lineup, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims },
+    matchup, lineup, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims, status: ctx.playoffs, stakes: odds.stakes || null },
     strategy: strat, strength: strength.teams[ctx.myRoster?.roster_id] || null,
     transactions: transactionsFeed(ctx), draft_picks: picks, scoring_check: await scoringCheckFull(env, ctx),
     sources: {
       league_data: { ...SOURCES.sleeper, fetched },
       projections: { ...SOURCES.sleeper_proj, fetched_at: ctx.shared.meta.proj?.updated_at || null },
+      projections_espn: { ...SOURCES.espn_proj, fetched_at: ctx.shared.meta.espnProj?.updated_at || null, used: ctx.shared.espnFresh },
       players: { ...SOURCES.sleeper, fetched_at: ctx.shared.meta.players?.updated_at || null },
       kickoffs: { ...SOURCES.espn_scoreboard, fetched_at: ctx.shared.meta.games?.updated_at || null, known: ctx.scheduleKnown },
       lines: { ...SOURCES.espn_odds, fetched_at: ctx.shared.meta.games?.updated_at || null },
@@ -682,13 +736,16 @@ export function leagueActions(ctx, settings) {
   const actions = [];
   const matchup = matchupInfo(ctx);
   const lineup = lineupAnalysis(ctx, matchup?.opp_projected ?? null);
-  if (lineup) {
+  // No fantasy game this week (playoff bye, eliminated): the lineup doesn't count, so nothing to fix.
+  if (lineup && ctx.playoffs?.plays !== false) {
     // Questionable starters stay 'info' here; alerts.js promotes them to 'important' near kickoff.
     for (const is of lineup.issues.filter(i => i.severity !== 'info' || i.type === 'risk')) {
       const repl = lineup.changes.find(c => c.bench?.id === is.player) || (is.type === 'risk' ? null : lineup.changes[0]);
-      const backup = !repl && is.slot ? lineup.bench.filter(b => b && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
+      const inOptimal = new Set(lineup.optimal.map(p => p?.id));
+      const backup = !repl && is.slot ? lineup.bench.filter(b => b && !inOptimal.has(b.id) && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
         .sort((a, b) => (b.proj ?? b.avg ?? 0) - (a.proj ?? a.avg ?? 0))[0] : null;
-      const fallback = is.type === 'risk'
+      const plan = lineup.game_plan.plans.find(x => x.player.id === is.player);
+      const fallback = plan ? planText(plan) : is.type === 'risk'
         ? `Still your best start; check the status before kickoff${backup ? `; best bench backup: ${backup.name} (${backup.proj ?? '—'} proj)` : ''}`
         : backup ? `Start ${backup.name} (${backup.proj ?? '—'} proj) instead` : 'Find a replacement (no eligible bench option)';
       actions.push({ severity: is.severity, category: is.type === 'risk' ? 'injury' : 'lineup', kind: is.type, player: is.player,
@@ -731,7 +788,8 @@ export async function overview(env) {
       league_id: l.league_id, name: ctx.league.name, format: ctx.formatTags, type: ctx.leagueType, sleeper_url: sleeperLeagueUrl(l.league_id),
       record: meRow ? `${meRow.wins}-${meRow.losses}${meRow.ties ? `-${meRow.ties}` : ''}` : null, rank: meRow?.rank ?? null, teams: table.length,
       pf: meRow?.pf ?? null, playoff_pct: odds.teams?.find(t => t.roster_id === meRow?.roster_id)?.playoff_pct ?? null,
-      matchup: matchup ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, my_points: matchup.my_points, opp_points: matchup.opp_points } : null,
+      playoff_status: ctx.playoffs, playoff_stakes: odds.stakes || null,
+      matchup: matchup?.opponent ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, my_points: matchup.my_points, opp_points: matchup.opp_points } : null,
       lineup_gain: lineup?.gain ?? null, issues: lineup?.issues.filter(i => i.severity !== 'info').length ?? 0,
       top_waiver: waivers.candidates[0] ? { name: waivers.candidates[0].player.name, pos: waivers.candidates[0].player.pos, score: waivers.candidates[0].score } : null,
     });

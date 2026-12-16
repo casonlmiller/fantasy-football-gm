@@ -22,6 +22,19 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Finalized = up to `settings.last_scored_leg` (and never the week in progress). Teams with `matchup_id: null` (playoff bye, eliminated) are skipped.
 - Cache kv `zs:<season league id>`: a complete season is fetched once; the current season's newest week is re-read every 6 h until a later week is scored.
 
+## Projections (since 2026-12-15, `src/projections.js`)
+- `proj` = average of Sleeper's and ESPN's weekly projections in league scoring; one source alone when the other has none. `proj_by` on every card has each source's number; `lineup.source_check` says whether each source alone prefers the recommended lineup.
+- ESPN comes from `lm-api-reads.fantasy.espn.com` (`kona_player_info`, filter in the `x-fantasy-filter` header), kv `proj_espn:<season>:<week>`, joined through the DynastyProcess ID map (`idmaps` kv) because Sleeper's own `espn_id` is mostly missing. Ignored when over a day old.
+- `src/calibration.js`: measured win rate of the higher-projected player by size of edge (`changes[].track`, `lineup.track_record`). Regenerate with `node --no-warnings tools/backtest.mjs 2025:18 2026:14`; the dashboard's `trackFor` repeats the same lookup rule.
+- `src/gameplan.js` (`lineup.game_plan`): for each Questionable player in the recommended lineup, the best replacement still unlocked at his kickoff, when to check (90 min before), measured play rates (official tags only), plus FLEX slot tips. Doubtful players have `value` 0.
+- Gotcha for backtests: Sleeper clears past projections of players who did not play, so never use its history to judge scratch risk.
+- `ros` (waivers, trades, position strength) is `outlook()` in `src/calibration.js`: the current projection, with QB/K/DEF gaps shrunk; players without a projection use a shrunk recent average.
+- `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
+- Deployed 2026-12-15 (dashboard version `1797383914-5c8e`, then Worker `d5734528`). To roll back, go in reverse: Worker first, then dashboard, because the old page needs `lineup.variants`, which only the old Worker sends.
+- `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
+- `src/playoffs.js` (`ctx.playoffs`): status and opponent from Sleeper's winners/losers brackets once the last regular-season week is scored. Never take a playoff opponent from the weekly matchups alone: early in the week they can still hold the old pairing. `plays: false` means the lineup does not count this week.
+- `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
+
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
 - Betting lines + projected team points from the ESPN scoreboard (`parseOdds` in `src/sources.js`; ESPN drops a line after the game, so the last one seen is kept).
 - Kickoff weather for outdoor games from Open-Meteo (venue city geocoded once, cached as `geo:` kv).
@@ -29,7 +42,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - ESPN news headlines, linked by ESPN athlete id and kept only when the story names the player.
 - Expected fantasy points (ffopportunity, last 4 completed weeks) and snap-share trend (from Sleeper usage).
 - FantasyCalc trade values per league format (dynasty/redraft, QBs, teams, PPR). FantasyCalc lists no draft picks, so picks are still unvalued.
-- All of it is context only: projections and the optimizer are unchanged. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
+- All of it is context only: it never changes projections or the optimizer. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
 
 ## Architecture
 - **Backend:** a Cloudflare Worker (`src/`). D1 for storage. A cron runs every 15 minutes (`tick` decides what is due). Email goes through Resend.
@@ -47,7 +60,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/sync.js`: Sleeper and feed ingestion; `refresh()`; `tick()` scheduling (game windows run from 3 h before each kickoff to 4 h after).
 - `src/analysis.js`:
   - per-league context and player info
-  - lineup optimizer wrapper with safe/upside variants
+  - lineup optimizer wrapper (the safe/upside variants were removed: they lost points and were neither safer nor higher-ceiling, see the improvement log)
   - waivers, trade evaluate/finder
   - playoff Monte Carlo, positional strength, strategy
   - overview, scoring check
@@ -59,7 +72,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 125 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-tests.js`: 180 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands

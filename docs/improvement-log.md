@@ -1,0 +1,170 @@
+# Improvement log
+
+One entry per round of the "improve lineup advice" loop, started 2026-12-15 on branch `lineup-advice-loop`.
+Nothing here is deployed until the owner says so.
+
+## Round 1: second projection source (ESPN), blended with Sleeper's
+
+**Change.** Projections are now the plain average of Sleeper's and ESPN's weekly projections, both scored with the league's own settings. If only one source has a player, that one is used. Start/Sit and the dashboard say whether each source, taken alone, also prefers the recommended lineup ("Both sources agree" / "Sources split"), and the player comparison shows both numbers.
+
+**Why.** The app relied on a single projection feed.
+- Published tests found that averaged projections beat every single source in each season tested (2012-2017), and that no single source stayed best. Those tests are old, and their author sells an averaging tool.
+- Own backtest, 2026 weeks 1-14, PPR scoring, players projected for 6+ points (2+ for K/DEF), 3,358 player-weeks:
+
+| | Sleeper | ESPN | Average |
+|---|---|---|---|
+| Typical miss (RMSE) | 6.68 | 6.70 | **6.64** |
+| Right on close calls (same position, within 3 projected points) | 55.3% | 55.4% | **56.0%** |
+| Boomer Scoobs: points per team-week from the suggested lineup (140) | 132.73 | 131.46 | **132.78** |
+| CFFL: same (112) | 142.96 | **143.35** | 143.23 |
+
+**How much it helps.** A little: +0.05 to +0.27 points a week, which is within noise. The bigger practical gains are filling gaps in Sleeper's feed and showing when a call is a toss-up.
+
+**Limits.** Both feeds are unofficial. Past projections were read back afterwards, and Sleeper clears the projection of a player who ends up not playing (found in round 4). So the points-per-team rows had hindsight about late scratches and are higher than live advice would have scored; the hindsight applies to every column that uses Sleeper. The RMSE and close-call rows only count players who played. ESPN covers the 450 most-rostered players, refreshes at most hourly, and is ignored once it is over a day old.
+
+**Sources.**
+- https://www.r-bloggers.com/2017/03/who-has-the-best-fantasy-football-projections-2017-update/
+- https://isaactpetersen.github.io/Fantasy-Football-Analytics-Textbook/decision-making.html
+- Data: ESPN fantasy API (unofficial), Sleeper projections and stats (unofficial), Sleeper matchups (official), DynastyProcess player ID map (CC-BY 4.0)
+
+## Round 2: two lineup-page bugs
+
+**Bench list.** Players the app recommended starting vanished from the bench on My Team and from the comparison menu on Start/Sit, because "bench" meant "not in the optimal lineup". It now means "not in your current lineup", and recommended starters are marked `BN ↑`. Found on the real CFFL roster (Deebo Samuel was missing).
+
+**Week label.** Pages and the briefing showed Sleeper's `display_week` (14) while the advice, matchup and projections were already for `week` (15). They now show the week the advice is for.
+
+**Sources.** https://docs.sleeper.com/ ("Get NFL state": `display_week` "can be different than week"); live Sleeper state on 2026-12-15.
+
+## Round 3: the track record of projected edges
+
+**Change.** Each suggested swap, and the two-player comparison, now says how often players with that size of projected edge have actually scored more: coin flip, slight, solid or strong edge, with the percentage. It replaces a fixed "5+ points is a clear edge" note.
+
+**Evidence.** `tools/backtest.mjs`, 2025 weeks 1-18 and 2026 weeks 1-14, PPR, Sleeper/ESPN average. RB/WR/TE pairs, both projected for 6+ points:
+
+| Projected edge | 2025 | 2026 | Both | Average actual gain |
+|---|---|---|---|---|
+| 0-1 | 52.5% | 52.2% | 52.4% | +0.5 |
+| 1-2 | 57.0% | 56.8% | 56.9% | +1.5 |
+| 2-3 | 60.2% | 60.9% | 60.5% | +2.3 |
+| 3-5 | 66.7% | 66.9% | 66.8% | +4.0 |
+| 5-8 | 73.6% | 74.5% | 74.0% | +6.4 |
+| 8-12 | 80.9% | 83.0% | 81.9% | +9.3 |
+| 12+ | 88.0% | 90.2% | 89.1% | +14.4 |
+
+QB, K and DEF have their own tables; their two seasons agree less closely, mostly in the small bins. The projected edge is close to the real average gain, so the projections are well calibrated.
+
+**Limits.** Only players who played are counted, so it ignores the risk of a late scratch. Measured in PPR; other scoring was not tested. Pairs share players, so the pair counts overstate how much independent evidence there is. Pairs across groups (QB vs WR in superflex) show nothing, because they were not tested.
+
+**Sources.** Sleeper projections and stats, ESPN projections (both unofficial), DynastyProcess ID map. A web search found no published equivalent; the nearest was an analysis of ESPN's average error: https://deadspin.com/how-accurate-are-espns-fantasy-football-projections-1669439884/
+
+## Round 4: game-day plan for Questionable starters
+
+**Change.**
+- Every Questionable player in the recommended lineup gets a plan on Start/Sit: the best replacement whose game will not have started by his kickoff, the points it would cost, when to check, and a warning if nobody could replace him late. Alerts and the action list use the same plan; before, they could name a backup whose game had already started.
+- If he is officially listed, the plan compares waiting with switching now, using measured play rates.
+- Slot tip: when an early player fills a FLEX and a later one fills a fixed spot, it suggests swapping them.
+- Doubtful players now count as 0 in the lineup. Before, they kept their full projection.
+
+**Evidence.** nflverse injury reports joined to Sleeper stats, 2024 and 2025 (weeks 1-18) and 2026 (weeks 1-14):
+
+| Official status | Played |
+|---|---|
+| Doubtful (all positions) | 0 of 129 |
+| Questionable, RB/WR/TE, did not practice | 52% of 143 |
+| Questionable, RB/WR/TE, limited | 67% of 549 |
+| Questionable, RB/WR/TE, full | 75% of 251 |
+
+Footballguys measured 71% (limited) and 86% (full) for everyone on the practice report, 2017-2023, which is the same pattern in a wider group.
+
+**Limits.** The rates cover all listed RB/WR/TE, not only fantasy starters. QBs and kickers get a plan but no rate. Sleeper's own tag early in the week is not the official report, so no rate is shown until that comes out. Each plan handles one scratch at a time.
+
+**Sources.**
+- https://www.footballguys.com/article/2024-injury-index-chance-to-play-practice-participation
+- FLEX for late games: https://www.thefantasyfootballers.com/articles/fantasy-football-flex-strategies/ and https://flurrysports.org/how-to-use-the-flex-spot-no-flex-on-thursday/
+- Inactives due 90 minutes before kickoff: https://nfl.com/news/new-rule-to-allow-teams-to-replace-late-covid-19-inactives
+- Data: nflverse injuries (CC-BY 4.0), Sleeper weekly stats (unofficial), DynastyProcess ID map (CC-BY 4.0)
+
+## Round 5: "Safe" and "High upside" lineups removed, likely ranges fixed
+
+**Change.** The two alternative lineups are gone, and underdogs are no longer told to prefer the upside one. Each player's floor and ceiling is now a "likely range" based on his projection; half of actual scores land inside it.
+
+**Why.** The old versions picked players by the 25th or 75th percentile of their own past scores. Replayed for every real team in Boomer Scoobs and CFFL, 2026 weeks 5-14 (180 team-weeks):
+
+| Lineup | Average | Bad week (10th pct) | Big week (90th pct) | Wins when a 10+ underdog (46) |
+|---|---|---|---|---|
+| Highest projection | **136.5** | **98.3** | **177.5** | **26.1%** |
+| Safe | 133.1 | 96.3 | 170.1 | 19.6% |
+| High upside | 132.3 | 96.4 | 171.6 | 21.7% |
+
+- Past volatility did not carry over. At the same projection, the most volatile third of players missed their projection by as much as the steadiest third (spread 6.95 vs 7.23 points).
+- Old floors and ceilings were off: 31% of scores fell below the "25th percentile" floor and 32% above the "75th percentile" ceiling. Ranges based on the projection fit better (error 11% lower on both ends; 26% and 25%).
+- Lineups built from the better ranges were tried too (10th, 25th, 75th and 90th percentile, 252 team-weeks). None beat the highest projection by more than noise, so no replacement is offered.
+
+**Limits.** The win rates rest on 46-59 underdog games in two leagues. The same hindsight about scratches as in round 1 applies to every lineup compared. Ranges were fitted in PPR and are not shown for projections under 5 points (4 for K, 3 for DEF).
+
+**Deploying.** Republish the dashboard before the Worker: the old page reads `lineup.variants`, which is no longer sent.
+
+**Sources.** Idea of ranges conditioned on the projection: https://www.4for4.com/nfl-dfs-floor-ceiling-projections. Data as in round 3, plus Sleeper matchups (official).
+
+## Round 6: pickups ranked by outlook, not by hot streaks
+
+**Change.** Waiver, trade and position-strength numbers for the coming weeks now start from the current projection instead of the average of the last 6 games. Each waiver card also says whom the pickup would replace this week and how often an edge that size has won. Trade ideas no longer use kickers or defenses, and the other team must gain at least 0.3 points a week.
+
+**Why.** Average miss when predicting a player's next 4 games (points per game, 2025 weeks 1-18 and 2026 weeks 1-14):
+
+| | QB | RB | WR | TE | K | DEF |
+|---|---|---|---|---|---|---|
+| Recent average (old) | 4.35 | 3.75 | 3.42 | 2.85 | 2.54 | 3.09 |
+| Current projection | **3.86** | **3.35** | **3.04** | **2.46** | **2.10** | **2.43** |
+
+- The projection won at every position in 2026 alone too.
+- Gaps between QBs, kickers and defenses fade over the next weeks, so they are shrunk (slopes 0.52, 0.38, 0.66). RB/WR/TE slopes were 0.90-0.94 and are left alone.
+- Players without a projection (bye, injured) keep their recent average, pulled toward the position's norm.
+
+**Does picking up a kicker or defense weekly pay?** Replayed for every team in both leagues, 2026 weeks 1-14, whenever the best free agent was projected at least 0.5 points higher:
+
+| | Times | Projected gain | Actual gain |
+|---|---|---|---|
+| Defense, Boomer Scoobs | 69 | +1.5 | +6.1 |
+| Defense, CFFL | 46 | +1.5 | +3.5 |
+| Kicker, Boomer Scoobs | 67 | +1.1 | -2.2 |
+| Kicker, CFFL | 35 | +1.1 | -1.1 |
+
+Those cases overlap heavily (the same free agent counts for several teams), so the sizes are not reliable. League-wide pairs are the better guide: a defense projected 2-3 points higher won 67-70% of the time; a kicker projected 1-2 higher won 53-59%.
+
+**Limits.** The kicker slope is unstable (0.85 in 2025, about 0 in 2026). The outlook says nothing about injury return dates or future opponents. The synthetic test leagues now produce no trade proposals, so the trade rules were checked on the real leagues only.
+
+**Sources.** Data as in round 3, plus Sleeper matchups and rosters (official). A search for published streaming studies found none with usable numbers.
+
+## Round 7: no trade advice after the deadline
+
+**Change.** Once a league's trade deadline has passed, the trade finder, daily briefing, strategy tips and AI assistant tool stop suggesting trades. The Trade Center says trading is closed; the analyzer still works for comparing players. During the deadline week, the strategy tips lead with a "last chance to trade" reminder. Leagues with trading turned off are handled the same way.
+
+**Why.** Both leagues' deadlines passed in week 11, but in week 15 the app still proposed trades that Sleeper would not allow.
+
+**How the deadline works.** Sleeper says it falls when the final game of the chosen week ends. Transactions agree: in 7 league seasons (Boomer Scoobs 2023-2026, CFFL 2024-2026, all set to week 11), trades were made during week 11, as late as Sunday afternoon, and none after it.
+
+**Limits.** "No deadline" is assumed to be stored as a week past 18 (neither league uses it). Off-season trading in dynasty leagues is treated as open; not checked on a real league.
+
+**Sources.** https://support.sleeper.com/en/articles/2435411-when-is-my-trade-deadline; https://support.sleeper.com/en/articles/4258022-can-i-disable-trading; Sleeper transactions and league settings (official API, read 2026-12-15).
+
+## Round 8: playoff status and the right opponent
+
+**Change.** Once the fantasy playoffs start, the app reads Sleeper's brackets and shows whether you are in, on a bye, in a placement or consolation game, or out. The opponent comes from the bracket, strategy tips follow your status, and lineup chores and alerts stop in a week with no game. In the last regular-season week it states what a win or a loss guarantees.
+
+**Why.** In week 15 (2026) Boomer Scoobs' playoffs had started, but the app said "Early season". It also showed the wrong opponent: Sleeper's weekly matchups still listed a regular-season pairing (a team with a first-round bye), while the bracket had the real consolation game.
+
+**Evidence.** The bracket logic was replayed on every playoff week of five completed seasons (Boomer Scoobs 2023-2025, CFFL 2024-2025). It named the same opponent, or no game, as Sleeper's final matchups in 122 of 122 team-weeks.
+
+**Win/lose statements** are certain, not estimated: every combination of the week's results is tried, and any tie on wins counts as going either way. They are not shown for leagues with divisions or median games. The playoff percentage is still the simple simulation from before.
+
+**Limits.** Leagues with multi-week playoff rounds get no status, because that format was not available to check. In the past consolation brackets checked by hand (2024 and 2025, both leagues), Sleeper advanced the lower-scoring team in the first round, so "winning" there may mean heading toward last place. The app only says to check the league's rules.
+
+**Sources.** Sleeper brackets, matchups and league settings (official API, https://docs.sleeper.com/), read 2026-12-15.
+
+## Not done
+- Alert volume: on 2026-12-15 production had 8 critical and 83 important alerts open.
+- Whether betting lines, weather or snap trends would improve projections was not tested.
+
+## Deployed
+2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.

@@ -4,6 +4,7 @@
 export const SOURCES = {
   sleeper: { name: 'Sleeper API (official, read-only)', url: 'https://docs.sleeper.com/' },
   sleeper_proj: { name: 'Sleeper projections (unofficial, undocumented endpoint)', url: 'https://sleeper.com' },
+  espn_proj: { name: 'ESPN fantasy projections (unofficial, undocumented endpoint)', url: 'https://fantasy.espn.com/football/players/projections' },
   sleeper_stats: { name: 'Sleeper weekly stats (unofficial, undocumented endpoint)', url: 'https://sleeper.com' },
   sleeper_sched: { name: 'Sleeper NFL schedule (unofficial, undocumented endpoint)', url: 'https://sleeper.com' },
   espn_scoreboard: { name: 'ESPN public scoreboard (unofficial, undocumented endpoint)', url: 'https://www.espn.com/nfl/scoreboard' },
@@ -65,6 +66,9 @@ export const extraFeeds = {
   expectedPoints: season => fetchText(`https://github.com/ffverse/ffopportunity/releases/download/latest-data/ep_weekly_${season}.csv`),
   idMap: () => fetchText('https://github.com/dynastyprocess/data/raw/master/files/db_playerids.csv'),
   fantasyCalc: ({ dynasty, qbs, teams, ppr }) => fetchJson(`https://api.fantasycalc.com/values/current?isDynasty=${dynasty}&numQbs=${qbs}&numTeams=${teams}&ppr=${ppr}`, { retries: 2 }),
+  // One week's projections for the most-rostered players. The filter travels in a header (read-only GET).
+  espnProjections: (season, week, limit = 450) => fetchJson(`https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leaguedefaults/3?view=kona_player_info&scoringPeriodId=${week}`, { retries: 2, timeoutMs: 30000,
+    headers: { 'x-fantasy-filter': JSON.stringify({ players: { filterSlotIds: { value: [0, 2, 4, 6, 16, 17] }, filterStatsForTopScoringPeriodIds: { value: 1, additionalValue: [`11${season}${week}`] }, limit, sortPercOwned: { sortPriority: 1, sortAsc: false } } }) } }),
   geocode: (city, state) => fetchJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=5&countryCode=US`, { retries: 1 }),
   forecast: (lats, lons) => fetchJson(`https://api.open-meteo.com/v1/forecast?latitude=${lats.join(',')}&longitude=${lons.join(',')}&hourly=temperature_2m,precipitation_probability,wind_speed_10m,wind_gusts_10m&wind_speed_unit=mph&temperature_unit=fahrenheit&forecast_days=7&timezone=GMT`, { retries: 1 }),
 };
@@ -81,13 +85,13 @@ export class FetchError extends Error {
 }
 
 /** GET JSON with timeout, retries and exponential backoff (429 / 5xx / network). */
-export async function fetchJson(url, { retries = 3, timeoutMs = 20000, allowNull = false } = {}) {
+export async function fetchJson(url, { retries = 3, timeoutMs = 20000, allowNull = false, headers = {} } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { signal: ctrl.signal, headers: { accept: 'application/json', 'user-agent': 'fantasy-football-gm/1.0 (personal advisory app)' } });
+      const res = await fetch(url, { signal: ctrl.signal, headers: { accept: 'application/json', 'user-agent': 'fantasy-football-gm/1.0 (personal advisory app)', ...headers } });
       clearTimeout(timer);
       if (res.ok) {
         const text = await res.text();
@@ -131,6 +135,7 @@ export const sleeper = {
   matchups: (id, week) => fetchJson(`${SLEEPER}/league/${id}/matchups/${week}`, { allowNull: true }).then(x => x || []),
   transactions: (id, round) => fetchJson(`${SLEEPER}/league/${id}/transactions/${round}`, { allowNull: true }).then(x => x || []),
   winnersBracket: id => fetchJson(`${SLEEPER}/league/${id}/winners_bracket`, { allowNull: true, retries: 1 }).then(x => x || []),
+  losersBracket: id => fetchJson(`${SLEEPER}/league/${id}/losers_bracket`, { allowNull: true, retries: 1 }).then(x => x || []),
   tradedPicks: id => fetchJson(`${SLEEPER}/league/${id}/traded_picks`, { allowNull: true }).then(x => x || []),
   trending: (type = 'add', hours = 24, limit = 50) => fetchJson(`${SLEEPER}/players/nfl/trending/${type}?lookback_hours=${hours}&limit=${limit}`),
   // ~5 MB. Sleeper asks callers to fetch this at most once per day.
