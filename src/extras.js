@@ -42,7 +42,7 @@ export async function syncWeather(env, sc, games) {
       const kick = new Date(g.kickoff); kick.setUTCMinutes(0, 0, 0);
       const idx = h.time.indexOf(kick.toISOString().slice(0, 13) + ':00');
       if (idx < 0) return;
-      const wx = { wind: Math.round(h.wind_speed_10m[idx]), gust: Math.round(h.wind_gusts_10m[idx]), precip: h.precipitation_probability[idx], temp: Math.round(h.temperature_2m[idx]), at: g.kickoff };
+      const wx = { wind: Math.round(h.wind_speed_10m[idx]), gust: Math.round(Math.max(h.wind_gusts_10m[idx], h.wind_speed_10m[idx])) /* the forecast can list gusts below the wind */, precip: h.precipitation_probability[idx], temp: Math.round(h.temperature_2m[idx]), at: g.kickoff };
       out[g.home] = wx; out[g.away] = wx;
     });
   }
