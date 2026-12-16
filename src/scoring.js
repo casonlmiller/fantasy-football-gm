@@ -149,9 +149,15 @@ export function optimizeLineup(slots, current, pool, info) {
   const curSet = new Set(current.filter(p => p && p !== '0'));
   const optSet = new Set(result.filter(p => p && p !== '0'));
   const ins = [...optSet].filter(p => !curSet.has(p)).sort((a, b) => val(b) - val(a));
-  const outs = [...curSet].filter(p => !optSet.has(p)).sort((a, b) => val(a) - val(b));
   const emptySlots = current.map((p, i) => (!p || p === '0' ? slots[i] : null)).filter(Boolean);
-  const changes = ins.map((pin, k) => ({ start: pin, bench: outs[k] || null, gain: Math.round((val(pin) - val(outs[k])) * 100) / 100 }));
+  // Who each newcomer really replaces: whoever leaves his slot, or, if that player only shifted to another slot, whoever
+  // he pushed out there, and so on. Each such chain stands alone, so in an optimal lineup no pair can show a loss.
+  const changes = ins.map(pin => {
+    let out = current[result.indexOf(pin)];
+    for (let n = 0; n < slots.length && out && out !== '0' && optSet.has(out); n++) out = current[result.indexOf(out)];
+    const bench = out && out !== '0' ? out : null;
+    return { start: pin, bench, gain: Math.round((val(pin) - val(bench)) * 100) / 100 };
+  });
   // Slot-level view: what leaves and what enters each slot. `moved` = the incoming player was already starting elsewhere.
   const moves = slots.map((slot, i) => {
     if (result[i] === current[i]) return null;

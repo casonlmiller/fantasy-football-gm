@@ -34,6 +34,8 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Second deploy the same evening (rounds 9-11): dashboard `1797385399-37f8`, Worker `e303272b`. Either order works for rolling this one back.
 - `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
 - `src/playoffs.js` (`ctx.playoffs`): status and opponent from Sleeper's winners/losers brackets once the last regular-season week is scored. Never take a playoff opponent from the weekly matchups alone: early in the week they can still hold the old pairing. `plays: false` means the lineup does not count this week.
+- Card flags: `FLAG_EFFECT` in `src/calibration.js` holds the measured size of line and weather flags (`tools/flagtest.mjs`, about 10+ min because GitHub serves the expected-points files slowly; `SKIP_XFP=1` skips them). Never add them to projections: tested, no gain. No snap-share flags for the same reason.
+- `changes` from `optimizeLineup` pairs each newcomer with the player he displaces by following slots, so gains are never negative.
 - `docs/improvement-log.md` records every change of the lineup-advice loop, with evidence and sources.
 
 ## Alerts, weeks ahead, weekly plan (added 2026-12-15)
@@ -78,7 +80,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 201 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-tests.js`: 206 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands

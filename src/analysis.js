@@ -8,7 +8,7 @@ import { blendProjection } from './projections.js';
 import { minutesSince } from './time.js';
 import { weeklyPlan, lookAhead, dropOrder } from './weekplan.js';
 import { playoffStatus, lastWeekStakes, stakesText } from './playoffs.js';
-import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE } from './calibration.js';
+import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE, FLAG_EFFECT } from './calibration.js';
 import { gamePlan, planText } from './gameplan.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
@@ -105,27 +105,12 @@ export async function buildContext(env, leagueId, shared) {
 
   /**
    * Betting line, weather, practice report, news, expected points and snap trend for one
-   * player, plus short flags (tone good/warn/bad) used as start/sit and waiver context.
+   * player, plus short flags (tone good/warn/bad/info; `effect` = measured points vs projection) used as start/sit and waiver context.
    * None of this changes projections; it is shown beside them.
    */
   function gameContext(pid, primary, team, g, bye, use) {
     const flags = [];
-    const odds = g?.odds || null;
-    const implied = odds?.implied?.[team] ?? null;
-    const spread = odds && odds.spread != null && team ? (odds.fav === team ? -odds.spread : odds.fav ? odds.spread : 0) : null;
-    if (!bye && implied != null && primary !== 'DEF') {
-      if (implied >= 26.5) flags.push({ tone: 'good', text: `High team total (~${implied} pts)` });
-      else if (implied <= 18) flags.push({ tone: 'warn', text: `Low team total (~${implied} pts)` });
-    }
-    if (!bye && primary === 'DEF' && implied != null) {
-      const oppImplied = odds?.implied?.[g.opp] ?? null;
-      if (oppImplied != null && oppImplied <= 18) flags.push({ tone: 'good', text: `Opponent projected ~${oppImplied} pts` });
-    }
-    const wx = !bye && team && g?.indoor === false ? shared.wx?.[team] || null : null;
-    if (wx && ['QB', 'WR', 'TE', 'K'].includes(primary)) {
-      if (wx.wind >= 15 || wx.gust >= 28) flags.push({ tone: 'bad', text: `Wind ${wx.wind} mph${wx.gust >= 25 ? `, gusts ${wx.gust}` : ''}` });
-      else if (wx.precip >= 60) flags.push({ tone: 'warn', text: `Rain or snow likely (${wx.precip}%)` });
-    }
+    // Practice status first: cards show only the first two flags, and whether he plays matters most.
     const pr = shared.practice?.[pid] || null;
     if (pr?.practice) {
       const p = pr.practice.toLowerCase();
@@ -133,19 +118,35 @@ export async function buildContext(env, leagueId, shared) {
       else if (p.startsWith('limited')) flags.push({ tone: 'warn', text: 'Limited in practice' });
       else if (p.startsWith('full') && pr.status) flags.push({ tone: 'good', text: 'Full practice' });
     }
+    const odds = g?.odds || null;
+    const implied = odds?.implied?.[team] ?? null;
+    const spread = odds && odds.spread != null && team ? (odds.fav === team ? -odds.spread : odds.fav ? odds.spread : 0) : null;
+    if (!bye && implied != null && primary !== 'DEF') {
+      if (implied >= 26.5) flags.push({ tone: 'good', text: `High team total (~${implied} pts)`, effect: FLAG_EFFECT.high_total });
+      else if (implied <= 18) flags.push({ tone: 'warn', text: `Low team total (~${implied} pts)`, effect: FLAG_EFFECT.low_total });
+    }
+    if (!bye && primary === 'DEF' && implied != null) {
+      const oppImplied = odds?.implied?.[g.opp] ?? null;
+      if (oppImplied != null && oppImplied <= 18) flags.push({ tone: 'good', text: `Opponent projected ~${oppImplied} pts`, effect: FLAG_EFFECT.weak_opponent });
+    }
+    const wx = !bye && team && g?.indoor === false ? shared.wx?.[team] || null : null;
+    if (wx && ['QB', 'WR', 'TE', 'K'].includes(primary)) {
+      if (wx.wind >= 15 || wx.gust >= 28) flags.push({ tone: 'warn', text: `Wind ${wx.wind} mph${wx.gust >= 25 ? `, gusts ${wx.gust}` : ''}`, effect: FLAG_EFFECT.wind });
+      else if (wx.precip >= 60) flags.push({ tone: 'warn', text: `Rain or snow likely (${wx.precip}%)`, effect: FLAG_EFFECT.rain });
+    }
     const x = shared.xfp?.[pid] || null;
     if (x && x.weeks >= 3) {
       const d = Math.round((x.fp - x.xfp) * 10) / 10;
-      if (d <= -3 && x.xfp >= 8) flags.push({ tone: 'good', text: `Unlucky: ${x.fp} pts vs ${x.xfp} expected` });
-      else if (d >= 4) flags.push({ tone: 'warn', text: `Running hot: ${x.fp} pts vs ${x.xfp} expected` });
+      // Neutral tone: both leaned the expected way in the backtest, but not clearly enough to rule out chance.
+      if (d <= -3 && x.xfp >= 8) flags.push({ tone: 'info', text: `Unlucky: ${x.fp} pts vs ${x.xfp} expected` });
+      else if (d >= 4) flags.push({ tone: 'info', text: `Running hot: ${x.fp} pts vs ${x.xfp} expected` });
     }
     const snaps = (use || []).filter(u => u.snp_pct != null).map(u => u.snp_pct);
     let snapTrend = null;
     if (snaps.length >= 3) {
       const recent = mean(snaps.slice(-2)), prior = mean(snaps.slice(0, -2));
       snapTrend = { recent: Math.round(recent * 100), prior: Math.round(prior * 100) };
-      if (recent - prior >= 0.15) flags.push({ tone: 'good', text: `Snap share up ${snapTrend.prior}% → ${snapTrend.recent}%` });
-      else if (prior - recent >= 0.2) flags.push({ tone: 'warn', text: `Snap share down ${snapTrend.prior}% → ${snapTrend.recent}%` });
+      // Shown as a number only: rising or falling snaps said nothing beyond the projection (tools/flagtest.mjs).
     }
     const news = (shared.news?.[pid] || [])[0] || null;
     return { implied, spread, total: odds?.total ?? null, wx, practice: pr, xfp: x, snap_trend: snapTrend, news, flags: flags.slice(0, 4) };
@@ -385,7 +386,7 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
     if (trend[f.id]) reasons.push(`${trend[f.id].toLocaleString('en-US')} Sleeper adds in the last 24h`);
     if (f.usage?.length) {
       const u = f.usage[f.usage.length - 1];
-      if (u.snp_pct != null && !f.snap_trend) reasons.push(`${Math.round(u.snp_pct * 100)}% snap share in week ${u.w}`);
+      if (u.snp_pct != null) reasons.push(`${Math.round(u.snp_pct * 100)}% snap share in week ${u.w}`);
     }
     // Role, luck and practice context (game-day weather/totals stay on the start/sit side).
     for (const fl of (f.flags || []).filter(x => !/team total|Wind|Rain|Opponent projected/.test(x.text))) reasons.push(fl.text);
@@ -594,7 +595,8 @@ export function positionalStrength(ctx) {
     const ps = activePool(r).map(p => ctx.pinfo(p)).filter(Boolean);
     res[r.roster_id] = {};
     for (const pos of POS_GROUPS) {
-      const n = Math.max(1, need[pos] + (pos === 'QB' ? (ctx.slots.includes('SUPER_FLEX') ? 1 : 0) : Math.ceil(flexN / 3)));
+      // FLEX spots count for RB and WR only: adding a second TE made every team with one good TE look weak there.
+      const n = Math.max(1, need[pos] + (pos === 'QB' ? (ctx.slots.includes('SUPER_FLEX') ? 1 : 0) : pos === 'TE' ? 0 : Math.ceil(flexN / 3)));
       const vals = ps.filter(p => p.primary === pos).map(p => p.ros).sort((a, b) => b - a);
       res[r.roster_id][pos] = { starters: r1(vals.slice(0, n).reduce((t, x) => t + x, 0)), depth: r1(vals.slice(n, n + 2).reduce((t, x) => t + x, 0)), count: vals.length };
     }

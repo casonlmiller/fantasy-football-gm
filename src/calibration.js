@@ -40,6 +40,11 @@ export function outlook(pos, { proj, avg, games }) {
   return s && games >= 3 && avg >= 5 ? s[0] + s[1] * avg : avg; // bench-level averages were not fitted
 }
 
+// How far players beat (+) or missed (-) their projection, on average, when a game-day flag applied, against others at
+// their position without it: `node tools/flagtest.mjs 2025:18 2026:14`. Context only. Adding these to the projections
+// changed which of two close players ranked higher in 6-9% of pairs and was right about half of those times.
+export const FLAG_EFFECT = { high_total: 0.7, low_total: -0.8, weak_opponent: 1.3, wind: -1.2, rain: -0.8 };
+
 const group = pos => (['RB', 'WR', 'TE'].includes(pos) ? 'FLEX' : pos);
 
 /**

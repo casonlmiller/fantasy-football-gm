@@ -194,8 +194,42 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 
 **Sources (rounds 9-11).** Sleeper rosters, matchups and league settings (official API, https://docs.sleeper.com/); Sleeper projections and schedule, ESPN projections (unofficial); FantasyCalc trade values. Read 2026-12-15.
 
-## Not done
-- Whether betting lines, weather or snap trends would improve projections was not tested.
+## Round 12: what the card flags are worth, and two wrong explanations
+
+**Change.**
+- The "snap share up/down" flags are gone (the numbers stay in the comparison table). "Unlucky" and "Running hot" are now neutral grey. Betting-line and weather flags show the average effect we measured, and wind is amber instead of red. Practice status comes first, because cards show only two flags.
+- **Bug: start/bench pairs.** With two or more swaps, the app could name the wrong benched player. For CFFL it paired Jordan Love (QB) with Kyle Monangai (RB, +12.6) and Deebo Samuel with C.J. Stroud (-4.7), and so showed no track record for either. Pairs now follow the lineup slots: Love for Stroud (+4.7), Samuel for Monangai (+3.2). The recommended moves were always right.
+- **Bug: "weak at TE".** With two FLEX spots, the league comparison added up each team's best two tight ends, so a team with one good TE looked weak there. FLEX now counts for RB and WR only. CFFL went from "weak at TE" to "strong at TE" (Brock Bowers).
+- Forecast gusts are never shown lower than the wind.
+
+**Evidence.** `tools/flagtest.mjs`, 2025 weeks 1-18 and 2026 weeks 1-14, PPR, 7,461 startable player-weeks. How far players beat or missed their projection when the flag applied, compared with the same position without it (95% range, clustered by team and game):
+
+| Flag | Effect | 2025 | 2026 | Cases |
+|---|---|---|---|---|
+| Team total 26.5+ | +0.7 (0.2 to 1.2) | +0.6 | +0.9 | 995 |
+| Team total 18 or less | -0.8 (-1.3 to -0.3) | -1.1 | -0.5 | 856 |
+| Defense, opponent total 18 or less | +1.3 (0.3 to 2.3) | +0.9 | +1.8 | 133 |
+| Wind 15+ mph or gusts 28+ | -1.2 (-2.2 to -0.3) | -1.6 | -0.4 | 317 |
+| Rain or snow, 1+ mm | -0.8 (-1.5 to 0.0) | -0.7 | -1.0 | 418 |
+| Snap share up 15+ points | +0.1 (-0.6 to 0.7) | +0.6 | -0.6 | 497 |
+| Snap share down 20+ points | +0.2 (-0.9 to 1.2) | -0.2 | +0.8 | 190 |
+| Unlucky | +0.7 (-0.1 to 1.4) | +0.3 | +1.1 | 444 |
+| Running hot | -0.7 (-1.6 to 0.1) | -0.8 | -0.7 | 347 |
+
+**Should projections be adjusted for line and weather? No.** Effects fitted on one season and applied to the other:
+
+| | Typical miss (RMSE) | Right on close calls | When the adjustment changed the call |
+|---|---|---|---|
+| Fit 2025, score 2026 | 6.67 → 6.66 | 56.2% → 56.1% | right 49.3% of 3,182 |
+| Fit 2026, score 2025 | 6.73 → 6.72 | 56.4% → 56.5% | right 51.4% of 2,801 |
+
+**Limits.** Eleven flag rules were tested at once, so one or two could look real by chance; rain is the weakest of those kept. The test used closing lines and the weather that actually occurred, while live advice sees earlier lines and a forecast, so real effects are probably a bit smaller. Live rain flags use a 60% chance of rain, which was not tested itself. Games outside the US were left out of the weather rows. Only players who played are counted. That a TE never takes a FLEX spot is a simplification.
+
+**Sources.** nflverse games table (closing lines, https://github.com/nflverse/nfldata), Open-Meteo weather archive (https://open-meteo.com/), ESPN scoreboard (kickoffs and venues, unofficial), ffopportunity expected points (CC-BY 4.0), and the round 3 data. Read 2026-12-15.
+
+
+## Not deployed yet
+Round 12.
 
 ## Deployed
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.

@@ -12,7 +12,7 @@ import { blendProjection, espnStatLine } from '../src/projections.js';
 import { finalWeek, planSummary } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
-import { tradeWindow } from '../src/analysis.js';
+import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
 
@@ -50,6 +50,19 @@ check('schema.js matches schema.sql', SCHEMA === readFileSync(new URL('../schema
   check('optimizer: picks the true optimum', r.optimal_total === 20 + 15 + 14 + 13 + 11, `got ${r.optimal_total}`);
   const r2 = optimizeLineup(slots, ['a', 'g', 'e', 'f', '0'], Object.keys(info), pid => info[pid]);
   check('optimizer: locked starter stays in place', r2.optimal[1] === 'g');
+  // Two swaps at once at different positions, plus one that goes through a slot shift (real CFFL case, 2026-12-15).
+  const P = { qb1: ['QB', 16.8], qb2: ['QB', 21.5], rb1: ['RB', 8.9], wr1: ['WR', 13], wr2: ['WR', 12.2] };
+  const inf = pid => ({ pos: [P[pid][0]], value: P[pid][1], locked: false });
+  const r3 = optimizeLineup(['QB', 'WR', 'FLEX'], ['qb1', 'wr1', 'rb1'], Object.keys(P), inf);
+  const pair = (r, id) => r.changes.find(c => c.start === id)?.bench;
+  check('changes pair each newcomer with the player he replaces', pair(r3, 'qb2') === 'qb1' && pair(r3, 'wr2') === 'rb1' && r3.changes.every(c => c.gain >= 0), JSON.stringify(r3.changes));
+  const r4 = optimizeLineup(['RB', 'FLEX'], ['rb1', 'te1'], ['rb1', 'te1', 'te2', 'rb2'], pid => ({ rb1: { pos: ['RB'], value: 9 }, te1: { pos: ['TE'], value: 5 }, te2: { pos: ['TE'], value: 4 }, rb2: { pos: ['RB'], value: 12 } }[pid]));
+  check('changes follow a starter who only shifts slots', pair(r4, 'rb2') === 'te1' && r4.changes.length === 1 && r4.changes[0].gain === r4.gain, JSON.stringify(r4.changes));
+}
+{
+  const P = { te1: ['TE', 15], te2: ['TE', 8], te3: ['TE', 8], rb1: ['RB', 12], rb2: ['RB', 11], rb3: ['RB', 10], rb4: ['RB', 10] };
+  const st = positionalStrength({ slots: ['RB', 'TE', 'FLEX', 'FLEX'], pinfo: id => ({ primary: P[id][0], ros: P[id][1] }), rosters: [{ roster_id: 1, players: ['te1', 'rb1', 'rb2'] }, { roster_id: 2, players: ['te2', 'te3', 'rb3', 'rb4'] }] }).teams;
+  check('position strength: one good TE beats two average ones', st[1].by_pos.TE.starters === 15 && st[2].by_pos.TE.starters === 8 && st[1].strengths.includes('TE') && !st[1].weaknesses.includes('TE'), JSON.stringify(st[1].by_pos.TE));
 }
 // ---- Unit: time ----
 {
@@ -146,6 +159,9 @@ check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.benc
   check('indoor games have no weather', all.filter(p => !p.wx && !p.bye && p.kickoff && !p.locked).length > 0);
   const wr2 = byId(MY.wr2), te = byId(MY.te);
   check('practice report: did not practice flagged', wr2.practice?.practice?.startsWith('Did Not') && wr2.flags.some(f => f.text === 'Did not practice' && f.tone === 'bad'));
+  const flagged = [...d1.lineup.current, ...d1.lineup.bench].filter(Boolean).flatMap(p => p.flags);
+  check('flags: line and weather tags carry their measured size, none for snap share', flagged.every(f => !/^Snap share/.test(f.text) && (/team total|Opponent projected|^Wind|^Rain/.test(f.text) ? typeof f.effect === 'number' : f.effect === undefined)) && flagged.some(f => f.effect), JSON.stringify(flagged.slice(0, 4)));
+  check('flags: practice status comes first', wr2.flags[0].text === 'Did not practice');
   check('practice report: full practice flagged as good', te.practice?.status === 'Questionable' && te.flags.some(f => f.text === 'Full practice' && f.tone === 'good'));
   check('news headline attached to the player', /ankle/.test(qb.news?.headline || ''));
   const brb = byId(MY.benchRb);
