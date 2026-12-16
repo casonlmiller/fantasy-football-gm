@@ -13,7 +13,7 @@ import { withUser, ensureOwner, configuredUsers, usersFollowing, updateUserField
 // Guard against one cron run fetching too much: beyond this many leagues the
 // shared refresh rotates through them across ticks.
 export const MAX_LEAGUES_PER_TICK = 40;
-const EXTRA_STEPS = new Set(['espn_projections', 'weather', 'news', 'practice_reports', 'expected_points', 'market_values']);
+const EXTRA_STEPS = new Set(['espn_projections', 'coming_weeks', 'weather', 'news', 'practice_reports', 'expected_points', 'market_values']);
 
 const FANTASY_POS = new Set(['QB', 'RB', 'WR', 'TE', 'K', 'DEF']);
 const IDP_POS = new Set(['DL', 'LB', 'DB', 'DE', 'DT', 'CB', 'S']);
@@ -96,6 +96,20 @@ async function usesIdp(env) {
     if ((snap?.data?.roster_positions || []).some(p => ['DL', 'LB', 'DB', 'IDP_FLEX'].includes(p))) return true;
   }
   return false;
+}
+
+/** The next two weeks' projections, twice a day, for the look-ahead. */
+export async function syncAhead(env, sc) {
+  if (!sc.week || sc.mode !== 'regular') return { skipped: 'regular season only' };
+  const out = {};
+  for (const week of [sc.week + 1, sc.week + 2]) {
+    if (week > 18) continue;
+    const meta = await kvMeta(env, `proj:${sc.season}:${week}`);
+    if (meta && minutesSince(meta.updated_at) < 11 * 60) continue;
+    out[week] = (await syncProjections(env, { ...sc, week })).projections;
+    await syncEspnProjections(env, { ...sc, week }).catch(e => { out[`espn_${week}`] = String(e.message || e); }); // one source is enough here
+  }
+  return Object.keys(out).length ? out : { skipped: 'fresh' };
 }
 
 export async function syncProjections(env, sc) {
@@ -298,6 +312,7 @@ export async function refresh(env, { trigger = 'manual', leagueId = null, player
   if (week && sc.week) {
     await step('projections', () => syncProjections(env, sc));
     await step('espn_projections', () => syncEspnProjections(env, sc));
+    await step('coming_weeks', () => syncAhead(env, sc));
     await step('kickoffs', () => syncGames(env, sc));
     await step('trending', () => syncTrending(env));
     // Extra context (each throttles itself, so most runs skip quickly).

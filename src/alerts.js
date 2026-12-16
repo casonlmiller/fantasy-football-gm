@@ -60,8 +60,17 @@ export async function closeStale(env, leagues, followed = null, now = Date.now()
     if (['starter', 'lineup', 'waiver'].includes(kind)) return L ? !L.live.has(r.dedupe_key) : false;
     if (KEEP_DAYS[kind] && now - Date.parse(r.created_at) > KEEP_DAYS[kind] * DAY) return true;
     if (!L) return false;
-    if (kind === 'dropped') return L.ctx.owner[third] !== undefined || !!L.ctx.pinfo(third)?.out;
-    if (kind === 'opp') { const backup = JSON.parse(r.body).player?.id; return (backup && L.ctx.owner[backup] !== undefined) || !L.ctx.pinfo(third)?.out; }
+    if (kind === 'dropped') {
+      if (L.ctx.owner[third] !== undefined || L.ctx.pinfo(third)?.out) return true;
+      if (!L.ctx.week) return false;
+      // No longer (or never) useful to this team. Half the opening bar, so it does not flicker.
+      L.value ||= Object.fromEntries(waiverAnalysis(L.ctx, { limit: 500 }).candidates.map(c => [c.player.id, c.score]));
+      return !(L.value[third] >= USEFUL_PICKUP / 2);
+    }
+    if (kind === 'opp') {
+      const backup = JSON.parse(r.body).player?.id, hurt = L.ctx.pinfo(third);
+      return (backup && L.ctx.owner[backup] !== undefined) || !hurt?.out || (hurt.primary !== 'RB' && !(L.ctx.myRoster.players || []).includes(third));
+    }
     return false;
   });
   const ts = nowIso();
@@ -160,7 +169,8 @@ export async function detectAll(env, { leaguePrev = {}, override = null, onlyLea
           const p = ctx.pinfo(a.player);
           const hours = p?.kickoff ? (Date.parse(p.kickoff) - Date.now()) / 3600e3 : Infinity;
           if (p?.inj === 'Questionable' && hours > 24) continue; // only near kickoff
-          if (p?.inj === 'Questionable') a.severity = 'important';        }
+          if (p?.inj === 'Questionable') a.severity = 'important';
+        }
         c.severity = a.severity;
         await add(c);
       }

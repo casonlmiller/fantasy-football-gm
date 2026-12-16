@@ -70,6 +70,12 @@ for (let w = 1; w < WEEK; w++) {
 export const projections = Object.keys(players).filter(pid => MEANS[players[pid].position] && playsIn(players[pid].team, WEEK))
   .map(pid => ({ player_id: pid, week: WEEK, season: SEASON, team: players[pid].team, stats: { ...statLine(pid, false), pts_ppr: 0 }, player: { first_name: players[pid].first_name, last_name: players[pid].last_name, position: players[pid].position, team: players[pid].team, injury_status: players[pid].injury_status } }));
 
+// Later weeks: the same players and stats (a test can scale one player's week through net.future[week][id]).
+const futureProjections = w => (w < WEEK || w > 18 ? [] : Object.keys(players).filter(pid => MEANS[players[pid].position] && playsIn(players[pid].team, w)).map(pid => {
+  const k = net.future?.[w]?.[pid] ?? 1, stats = Object.fromEntries(Object.entries(statLine(pid, false)).map(([key, v]) => [key, key.endsWith('_allow') ? v : v * k]));
+  return { player_id: pid, week: w, season: SEASON, team: players[pid].team, stats, player: { first_name: players[pid].first_name, last_name: players[pid].last_name, position: players[pid].position, team: players[pid].team, injury_status: null } };
+}));
+
 // ESPN scoreboard for the current week: one game already kicked off (locks), the rest in the future.
 const thursdayGame = weekGames(WEEK)[0];
 export const LOCKED_TEAMS = [thursdayGame.home, thursdayGame.away];
@@ -89,7 +95,7 @@ const ESPN_IDS = { pass_yd: 3, pass_td: 4, pass_int: 20, rush_yd: 24, rush_td: 2
 const ESPN_POSID = { QB: 1, RB: 2, WR: 3, TE: 4 };
 const ESPN_TEAMID = { KC: 12, SEA: 26, MIA: 15, DEN: 7 };
 function espnPlayers(week) {
-  return projections.filter(r => ESPN_POSID[players[r.player_id]?.position] && !net.espnDrop.has(r.player_id)).map(r => {
+  return (week === WEEK ? projections : futureProjections(week)).filter(r => ESPN_POSID[players[r.player_id]?.position] && !net.espnDrop.has(r.player_id)).map(r => {
     const p = players[r.player_id], k = net.espnScale[r.player_id] ?? 1, stats = {};
     for (const [key, id] of Object.entries(ESPN_IDS)) if (typeof r.stats[key] === 'number') stats[id] = r.stats[key] * k;
     return { player: { id: net.espnUnknown.has(r.player_id) ? 777000 + +r.player_id : +espnMapId(r.player_id), fullName: `${p.full_name} Jr.`, defaultPositionId: ESPN_POSID[p.position], proTeamId: ESPN_TEAMID[p.team] || 0,
@@ -280,7 +286,7 @@ export function installFetch() {
     if (p === '/v1/players/nfl') return ok(players);
     if (p.startsWith('/v1/players/nfl/trending/add')) return ok(ranked.slice(150, 170).map((pid, i) => ({ player_id: pid, count: 5000 - i * 200 })));
     let m;
-    if ((m = p.match(/^\/projections\/nfl\/(\d+)\/(\d+)$/))) return ok(+m[2] === WEEK ? projections.map(r => ({ ...r, ...(net.projStub.has(r.player_id) ? { stats: { adp_dd_ppr: 999 }, opponent: null } : {}), player: { ...r.player, injury_status: players[r.player_id].injury_status } })) : []);
+    if ((m = p.match(/^\/projections\/nfl\/(\d+)\/(\d+)$/))) return ok(+m[2] === WEEK ? projections.map(r => ({ ...r, ...(net.projStub.has(r.player_id) ? { stats: { adp_dd_ppr: 999 }, opponent: null } : {}), player: { ...r.player, injury_status: players[r.player_id].injury_status } })) : futureProjections(+m[2]));
     if ((m = p.match(/^\/stats\/nfl\/(\d+)\/(\d+)$/))) return ok(statsByWeek[+m[2]] || []);
     if (p === `/schedule/nfl/regular/${SEASON}`) return ok(schedule);
     if (u.host === 'site.api.espn.com') return ok(espnScoreboard());

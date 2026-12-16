@@ -162,9 +162,40 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 
 **Sources.** Sleeper brackets, matchups and league settings (official API, https://docs.sleeper.com/), read 2026-12-15.
 
+## Round 9: alerts that close themselves
+
+**Change.** An alert now closes when it no longer applies: the problem is fixed, the week or kickoff has passed, the player was picked up, or the news is old (7 days; 3 for roster moves). A lineup alert is updated in place and only sent again when the gain grows by 3 or more points. "Player was dropped" alerts appear only when he would help your team. Injury-backup alerts are limited to running backs and your own players. With the title out of reach, new pickup alerts are info only. Closed alerts stay under History, and anything you marked yourself is left alone.
+
+**Why.** On 2026-12-15 production had 99 open alerts: 27 of 29 lineup alerts were past their deadline (13 from week 14 alone), and 72 alerts were over a week old. Nothing ever closed them, and every shift in projections created another.
+
+**Evidence.** On a local copy with live data, one refresh took open alerts from 26 to 11. Production will only show its own number after a deploy.
+
+**Limits.** The 3-point, 7-day and 1.5-value cut-offs are judgements, not tested numbers.
+
+## Round 10: weeks ahead
+
+**Change.** The dashboard shows the next two weeks, up to the league's last playoff week: each player's projection and opponent, whether the matchup is better or worse than his own average, any slot nobody can fill, and free agents who would help then. Hidden for a team whose title chances are over.
+
+**Evidence.** Sleeper and ESPN both already publish weeks 16 and 17 (checked 2026-12-15, CFFL scoring). They agree closely on RB, WR and TE (correlation 0.92-0.95), less on QB (0.79-0.85), DEF (0.64-0.78) and K (0.49-0.50). They also mostly agree on how a player's number moves with his matchup (0.57-0.87), so the differences between weeks are not one site's noise.
+
+**Limits.** Agreement is not accuracy. Neither site keeps its early projections, so how well they hold up one or two weeks ahead could not be tested, and the page says so. Kickers are only suggested when a week would otherwise have none.
+
+## Round 11: one plan for the week
+
+**Change.** Pickups, drops and the lineup are now worked out together and shown as ordered steps with one total, plus what to do if a pickup falls through. The briefing has the same plan in one line. The safest player to drop is never someone who starts this week or in the next two, a game-day backup, or a starting RB's own backup who has been scoring well. The waivers page uses the same drop order.
+
+**Why.** For CFFL the app suggested starting one player on one page and adding another on a second page, and suggested dropping a current starter. The waivers page also broke near-ties by rounding, so a less safe drop could win.
+
+**How it decides.** One pickup at a time (three at most), by this week's gain plus half the gain of the coming weeks; at least 1.5 points this week or 2.5 in all. Redraft leagues drop whoever is closest to what is free at his position; dynasty and keeper leagues drop the lowest trade value (FantasyCalc).
+
+**Checked.** Both real leagues on live data, desktop and phone width. CFFL: one pickup and two lineup changes, +7.9 projected points (+3.2 without the pickup). Boomer Scoobs: lineup only, because its title chances are over.
+
+**Limits.** The half weight, the cut-offs and the rule to keep a starting RB's backup are judgements. Sleeper does not say whether a player is on waivers or free, so the plan cannot promise a claim works.
+
+**Sources (rounds 9-11).** Sleeper rosters, matchups and league settings (official API, https://docs.sleeper.com/); Sleeper projections and schedule, ESPN projections (unofficial); FantasyCalc trade values. Read 2026-12-15.
+
 ## Not done
-- Alert volume: on 2026-12-15 production had 8 critical and 83 important alerts open.
 - Whether betting lines, weather or snap trends would improve projections was not tested.
 
 ## Deployed
-2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
+2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source. Rounds 9-11 are not deployed.
