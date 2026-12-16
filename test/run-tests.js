@@ -105,6 +105,10 @@ check('A5 bye-week starter flagged critical', lu.issues.some(i => i.type === 'by
 check('A5 locked starter kept in optimal lineup', lu.optimal.some(p => p?.id === MY.rb1) && lu.locked.includes(MY.rb1));
 check('A5 locked bench player not recommended', !lu.optimal.some(p => p?.id === MY.lockedBench));
 check('A5 optimal lineup respects eligibility', lu.optimal.every((p, i) => !p || eligible(lu.raw_slots[i], [p.pos])));
+{
+  const ids = a => a.filter(Boolean).map(p => p.id), cur = ids(lu.current), bn = ids(lu.bench);
+  check('bench lists every player not in the current lineup, including recommended starters', lu.changes.length > 0 && lu.changes.every(c => bn.includes(c.start.id)) && !bn.some(id => cur.includes(id)) && cur.length + bn.length === 15, `${cur.length} + ${bn.length}`);
+}
 check('A5 optimizer improves lineup', lu.gain > 0 && lu.changes.some(c => c.bench?.id === MY.wr1), `gain ${lu.gain}`);
 {
   const ks = lu.moves.flatMap(m => [m.out, m.in]).filter(p => p && !p.locked && p.kickoff).map(p => p.kickoff).sort();

@@ -61,7 +61,7 @@ export function briefingEmail(b, tz, dashboardUrl) {
   const li = items => `<ul style="margin:0;padding-left:18px;color:#c9cad1;font-size:14px;line-height:1.5">${items.join('')}</ul>`;
   const sev = { critical: '🚨', important: '⚠️', info: '•' };
   let html = `<div style="background:#0d0e11;padding:22px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#c9cad1">
-  <div style="font-size:12px;color:#8b8d98;letter-spacing:.08em;text-transform:uppercase">Fantasy GM · Daily briefing · ${esc(b.local_date)}${b.season?.display_week ? ` · Week ${b.season.display_week}` : ''}</div>
+  <div style="font-size:12px;color:#8b8d98;letter-spacing:.08em;text-transform:uppercase">Fantasy GM · Daily briefing · ${esc(b.local_date)}${b.season?.week ? ` · Week ${b.season.week}` : ''}</div>
   <p style="font-size:16px;color:#f1f1f3;line-height:1.5">${esc(b.executive_summary)}</p>`;
   if (b.actions.length) html += h('Action required') + li(b.actions.filter(a => a.severity !== 'info').slice(0, 10).map(a => `<li>${sev[a.severity]} <b>${esc(a.league_name)}</b>: ${esc(a.title)} — ${esc(a.action)}${a.deadline ? ` <span style="color:#8b8d98">(by ${esc(formatLocal(a.deadline, tz))})</span>` : ''}</li>`));
   if (b.start_sit.length) html += h('Start / sit') + li(b.start_sit.map(s => `<li><b>${esc(s.league)}</b> (+${s.gain} proj): ${s.changes.length ? esc(s.moves_text) : 'resolve flagged starters'}${s.posture_note ? `<br><span style="color:#8b8d98">${esc(s.posture_note)}</span>` : ''}</li>`));

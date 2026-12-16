@@ -263,7 +263,8 @@ export function lineupAnalysis(ctx, opponentProjected) {
     slots: ctx.slots.map(slotLabel), raw_slots: ctx.slots,
     current: opt.current.map(pid => (pid === '0' ? null : card(ctx, pid))),
     optimal: opt.optimal.map(pid => (pid === '0' ? null : card(ctx, pid))),
-    bench: activePool(r).filter(pid => !opt.optimal.includes(pid)).map(pid => card(ctx, pid)).sort((a, b) => (b.proj ?? -1) - (a.proj ?? -1)),
+    // Everyone not in the CURRENT lineup, including players recommended to start (marked in `changes`).
+    bench: activePool(r).filter(pid => !opt.current.includes(pid)).map(pid => card(ctx, pid)).sort((a, b) => (b.proj ?? -1) - (a.proj ?? -1)),
     ir: (r.reserve || []).map(pid => card(ctx, pid)), taxi: (r.taxi || []).map(pid => card(ctx, pid)),
     current_total: opt.current_total, optimal_total: opt.optimal_total, gain: opt.gain,
     source_check: sourceCheck ? { ...sourceCheck, agree: sourceCheck.sleeper > 0 && sourceCheck.espn > 0 } : null,
@@ -700,7 +701,8 @@ export function leagueActions(ctx, settings) {
     // Questionable starters stay 'info' here; alerts.js promotes them to 'important' near kickoff.
     for (const is of lineup.issues.filter(i => i.severity !== 'info' || i.type === 'risk')) {
       const repl = lineup.changes.find(c => c.bench?.id === is.player) || (is.type === 'risk' ? null : lineup.changes[0]);
-      const backup = !repl && is.slot ? lineup.bench.filter(b => b && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
+      const inOptimal = new Set(lineup.optimal.map(p => p?.id));
+      const backup = !repl && is.slot ? lineup.bench.filter(b => b && !inOptimal.has(b.id) && !b.bye && !b.locked && !['Out', 'IR', 'Doubtful'].includes(b.inj) && eligible(is.slot, [b.pos]))
         .sort((a, b) => (b.proj ?? b.avg ?? 0) - (a.proj ?? a.avg ?? 0))[0] : null;
       const fallback = is.type === 'risk'
         ? `Still your best start; check the status before kickoff${backup ? `; best bench backup: ${backup.name} (${backup.proj ?? '—'} proj)` : ''}`

@@ -26,3 +26,11 @@ Nothing here is deployed until the owner says so.
 - https://www.r-bloggers.com/2017/03/who-has-the-best-fantasy-football-projections-2017-update/
 - https://isaactpetersen.github.io/Fantasy-Football-Analytics-Textbook/decision-making.html
 - Data: ESPN fantasy API (unofficial), Sleeper projections and stats (unofficial), Sleeper matchups (official), DynastyProcess player ID map (CC-BY 4.0)
+
+## Round 2: two lineup-page bugs
+
+**Bench list.** Players the app recommended starting vanished from the bench on My Team and from the comparison menu on Start/Sit, because "bench" meant "not in the optimal lineup". It now means "not in your current lineup", and recommended starters are marked `BN ↑`. Found on the real CFFL roster (Deebo Samuel was missing).
+
+**Week label.** Pages and the briefing showed Sleeper's `display_week` (14) while the advice, matchup and projections were already for `week` (15). They now show the week the advice is for.
+
+**Sources.** https://docs.sleeper.com/ ("Get NFL state": `display_week` "can be different than week"); live Sleeper state on 2026-12-15.

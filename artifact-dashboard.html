@@ -494,7 +494,7 @@ function renderTop() {
   if (!st || !st.configured) { $('#topbar').innerHTML = `<span class="chip">Fantasy GM</span><span class="spacer"></span>`; return; }
   const sc = st.season || {};
   const fresh = st.last_success && Date.now() - Date.parse(st.last_success) < 3 * 3600e3;
-  const weekLabel = sc.mode === 'regular' ? `Week ${sc.display_week}` : sc.mode === 'offseason' ? 'Offseason' : sc.mode === 'postseason' ? 'NFL postseason' : sc.mode === 'preseason' ? 'Preseason' : '—';
+  const weekLabel = sc.mode === 'regular' ? `Week ${sc.week}` : sc.mode === 'offseason' ? 'Offseason' : sc.mode === 'postseason' ? 'NFL postseason' : sc.mode === 'preseason' ? 'Preseason' : '—';
   $('#topbar').innerHTML = `<span class="chip"><b>${esc(sc.season || '')}</b> ${esc(weekLabel)}</span>
     <span class="chip ${fresh ? 'live' : 'stale'}" title="Last successful refresh">Updated <b>${esc(ago(st.last_success))}</b></span>
     ${st.leagues.length ? `<label class="row small muted" for="leagueSel">League <select id="leagueSel">${st.leagues.map(l => `<option value="${esc(l.league_id)}" ${l.league_id === S.leagueId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
@@ -551,7 +551,7 @@ function viewDashboard() {
     <div class="tile"><span>Lineup</span><b class="${lu && lu.gain < 0.05 ? 'good' : ''}">${lu ? (lu.gain < 0.05 ? 'Set' : sfx(lu.gain)) : '—'}</b><em>${lu ? (lu.gain < 0.05 ? 'already optimal' : 'pts available this week') : 'no active week'}</em></div>
   </div>
   <div class="grid cols-2">
-    ${panel(`Week ${esc(L.season.display_week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · optimal lineup</span></div><span class="vs">VS</span>
+    ${panel(`Week ${esc(L.season.week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · optimal lineup</span></div><span class="vs">VS</span>
       <div class="side-r"><span class="small muted">${esc(m.opponent.team)}</span><span class="big num">${fx(oppProj)}</span><span class="small muted">${fx(m.opp_points)} scored · their lineup</span></div></div>
       <div class="bar" role="img" aria-label="Projected share"><i style="width:${((myProj || 0) / total * 100).toFixed(1)}%"></i></div>
       <div class="small muted">${lu?.posture_note ? esc(lu.posture_note) : ''} Projected margin ${lu?.projected_margin != null ? `${lu.projected_margin > 0 ? '+' : ''}${fx(lu.projected_margin)}` : '—'}.</div>`
@@ -578,10 +578,10 @@ function movesHero(L) {
   const hasMoves = (lu.moves || []).length > 0 && lu.gain >= 0.05;
   const sleeper = `<a class="btn small primary" href="https://sleeper.com/leagues/${esc(S.leagueId)}" target="_blank" rel="noopener">${hasMoves ? 'Make changes in Sleeper' : 'Open in Sleeper'}</a>`;
   if (!hasMoves && !flagged.length) {
-    return `<section class="panel moves clear"><div class="head"><div><h3>Week ${esc(L.season.display_week ?? '')}</h3><h2>Your lineup is set</h2></div><span class="sev good">optimal</span></div>
+    return `<section class="panel moves clear"><div class="head"><div><h3>Week ${esc(L.season.week ?? '')}</h3><h2>Your lineup is set</h2></div><span class="sev good">optimal</span></div>
       <p class="small muted" style="margin:0">Your starters are already the highest-projected legal lineup (${fx(lu.current_total)} pts). The next refresh re-checks injuries and projections.</p></section>`;
   }
-  return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.display_week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
+  return `<section class="panel moves"><div class="head"><div><h3>Week ${esc(L.season.week ?? '')} · do this before kickoff</h3><h2>${hasMoves ? `${lu.moves.length} lineup change${lu.moves.length === 1 ? '' : 's'} · ${sfx(lu.gain)} pts` : 'Check your starters'}</h2></div>${hasMoves ? deadlineChip(lu.act_by) : ''}</div>
     ${flagged.length ? `<div class="stack">${flagged.map(issueRow).join('')}</div>` : ''}
     ${hasMoves ? movesList(lu) + sourceCheckNote(lu) : ''}
     <div class="row">${sleeper}<a class="btn small" href="#start-sit">Compare options</a><span class="small muted">Fantasy GM never changes your lineup; you make the move in Sleeper.</span></div></section>`;
@@ -623,7 +623,7 @@ function viewMyTeam() {
   return `<div class="view-title"><h2>${esc(L.me?.team || 'My team')}</h2><span class="muted small">${esc(L.league.name)}</span></div>
   <div class="grid cols-2">
     ${panel('Starters', `<div class="stack">${lu.current.map((p, i) => pcard(p, lu.slots[i])).join('')}</div><div class="small muted">Projected ${fx(lu.current_total)}</div>`)}
-    <div class="section">${panel(`Bench (${lu.bench.length})`, `<div class="stack">${lu.bench.map(p => pcard(p, 'BN')).join('') || '<p class="muted">Empty</p>'}</div>`)}
+    <div class="section">${panel(`Bench (${lu.bench.length})`, `<div class="stack">${lu.bench.map(p => pcard(p, (lu.changes || []).some(c => c.start?.id === p.id) ? 'BN ↑' : 'BN')).join('') || '<p class="muted">Empty</p>'}</div>`)}
     ${lu.ir.length ? panel('Injured reserve', `<div class="stack">${lu.ir.map(p => pcard(p, 'IR')).join('')}</div>`) : ''}
     ${lu.taxi.length ? panel('Taxi squad', `<div class="stack">${lu.taxi.map(p => pcard(p, 'TX')).join('')}</div>`) : ''}
     ${strength ? panel('Position groups vs league', `<table><thead><tr><th>Pos</th><th class="n">Starters</th><th class="n">Depth</th><th class="n">Players</th></tr></thead><tbody>${Object.entries(strength.by_pos).map(([pos, v]) => `<tr><td><span class="pos ${pos}">${pos}</span> ${strength.strengths.includes(pos) ? '<span class="tag good">strong</span>' : strength.weaknesses.includes(pos) ? '<span class="tag bad">weak</span>' : ''}</td><td class="n">${fx(v.starters)}</td><td class="n">${fx(v.depth)}</td><td class="n">${v.count}</td></tr>`).join('')}</tbody></table><p class="note">Sum of recent per-game averages (your league scoring) for the players you'd start at each position, compared with the league median.</p>`) : ''}
@@ -658,7 +658,7 @@ function viewStartSit() {
   const recTotal = v === 'optimal' ? `${fx(lu.optimal_total)} proj` : v === 'safe' ? `${fx(lu.variants.safe.floor_total)} floor · ${fx(lu.variants.safe.proj_total)} proj` : `${fx(lu.variants.upside.ceiling_total)} ceiling · ${fx(lu.variants.upside.proj_total)} proj`;
   const all = [...lu.current.filter(Boolean), ...lu.bench];
   const A = all.find(p => p.id === S.ss.cmpA), B = all.find(p => p.id === S.ss.cmpB);
-  return `<div class="view-title"><h2>Start / Sit</h2><span class="muted small">${esc(L.league.name)} · week ${esc(L.season.display_week)}</span></div>
+  return `<div class="view-title"><h2>Start / Sit</h2><span class="muted small">${esc(L.league.name)} · week ${esc(L.season.week)}</span></div>
   ${lu.issues.length ? `<div class="stack">${lu.issues.map(i => `<div class="banner ${i.severity === 'critical' ? 'err' : i.severity === 'important' ? 'warnb' : ''} small"><span class="sev ${i.severity}">${i.severity}</span> ${esc(i.text)}</div>`).join('')}</div>` : ''}
   <div class="tiles"><div class="tile"><span>Current</span><b>${fx(lu.current_total)}</b><em>projected</em></div><div class="tile"><span>Optimal</span><b>${fx(lu.optimal_total)}</b><em>projected</em></div><div class="tile"><span>Improvement</span><b class="${lu.gain < 0.05 ? 'good' : ''}">${lu.gain < 0.05 ? 'Set' : sfx(lu.gain)}</b><em>${(lu.moves || []).length} slot change${(lu.moves || []).length === 1 ? '' : 's'}</em></div><div class="tile"><span>Opponent</span><b>${fx(L.matchup?.opp_projected)}</b><em>${esc(L.matchup?.opponent?.team || '')}</em></div></div>
   ${(lu.moves || []).length && lu.gain >= 0.05 ? panel('Recommended changes', `${movesList(lu)}
