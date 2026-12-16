@@ -246,3 +246,5 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 2026-12-15 (evening CT): rounds 9-11 went live, in the same order. A full refresh succeeded for every source and closed 93 old alerts, leaving 6 open.
 
 2026-12-16 (morning CT): round 12 went live, dashboard first, then the Worker. A refresh succeeded for every source, and the live advice showed the corrected pairs and flags.
+
+2026-12-16 (later that morning CT): round 13 went live (Worker only). A live refresh succeeded for every source and the CFFL plan showed the single Daniels move.

@@ -32,7 +32,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `floor`/`ceiling` on cards are the likely range around the projection (`likelyRange`), not the player's own history.
 - Deployed 2026-12-15 (dashboard version `1797383914-5c8e`, then Worker `d5734528`). To roll back, go in reverse: Worker first, then dashboard, because the old page needs `lineup.variants`, which only the old Worker sends.
 - Second deploy the same evening (rounds 9-11): dashboard `1797385399-37f8`, Worker `e303272b`. Either order works for rolling this one back.
-- Round 12 deployed 2026-12-16: dashboard `1797429657-e6dc`, Worker `3d52cce3`. Either order works for rolling it back.
+- Round 12 deployed 2026-12-16: dashboard `1797429657-e6dc`, Worker `3d52cce3`. Either order works for rolling it back. Round 13 the same day: Worker `0e672682` only.
 - `tradeWindow()` in `src/analysis.js` (`ctx.trading`): trading closes after the last game of `settings.trade_deadline`; check it before suggesting any trade.
 - `src/playoffs.js` (`ctx.playoffs`): status and opponent from Sleeper's winners/losers brackets once the last regular-season week is scored. Never take a playoff opponent from the weekly matchups alone: early in the week they can still hold the old pairing. `plays: false` means the lineup does not count this week.
 - Card flags: `FLAG_EFFECT` in `src/calibration.js` holds the measured size of line and weather flags (`tools/flagtest.mjs`, about 10+ min because GitHub serves the expected-points files slowly; `SKIP_XFP=1` skips them). Never add them to projections: tested, no gain. No snap-share flags for the same reason.
