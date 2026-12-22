@@ -12,7 +12,7 @@ import { blendProjection, espnStatLine } from '../src/projections.js';
 import { finalWeek, planSummary, choosePickup, lookAhead } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
-import { playoffOdds, matchupScore } from '../src/analysis.js';
+import { playoffOdds, matchupScore, strategy } from '../src/analysis.js';
 import { teamOutlook, winChance } from '../src/odds.js';
 import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
@@ -204,6 +204,14 @@ check('playoff odds computed with assumptions', d1.playoff.available && d1.stand
     const before = matchupScore({ ...base, chance: { ...chance, in_progress: false, over: false } }, 144.61), during = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: false } }, 144.61), after = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: true } }, 144.61);
     check('matchup: projections before kickoff, points scored count once games start', before.basis === 'projected' && before.margin === -11.7 && during.basis === 'in_progress' && during.margin === 10 && after.basis === 'final', JSON.stringify([before, during, after]));
     check('matchup: no score without an opponent, projections when there is no estimate', matchupScore({ bye_week: true }, 100) === null && matchupScore({ ...base, chance: null }, 144.61).basis === 'projected');
+  }
+  {
+    // Boomer Scoobs, 2026-12-21: "prioritise waiver adds" beside a plan that suggested none because the title was gone.
+    const by = d => Object.fromEntries(['QB', 'RB', 'WR', 'TE'].map(p => [p, { depth: d }])), table = [1, 2, 3].map(i => ({ roster_id: i, is_me: i === 1 }));
+    const say = (type, playoffs) => strategy({ leagueType: type, playoffs, settingsL: {}, sc: { mode: 'regular' }, week: 15, trading: { open: false } }, null, table, { teams: { 1: { by_pos: by(1), weaknesses: [] }, 2: { by_pos: by(5) }, 3: { by_pos: by(9) } } }).advice.join(' ');
+    const out = { label: 'x', stage: 'consolation', plays: true, title_hopes: false }, alive = { label: 'x', stage: 'alive', plays: true, title_hopes: true };
+    check('strategy: no call for waiver adds once the title is out of reach', !/waiver adds/.test(say('Dynasty', out)) && !/waiver adds/.test(say('Redraft', out)) && /young players/.test(say('Dynasty', out)));
+    check('strategy: a thin bench still counts while the title is possible', /waiver adds for injury insurance/.test(say('Redraft', alive)));
   }
   check('playoff odds: shares add up to the number of playoff spots', Math.abs(d1.standings.reduce((t, s) => t + s.playoff_pct, 0) - 100 * d1.league.playoff_teams) <= d1.standings.length, JSON.stringify(d1.standings.map(s => s.playoff_pct)));
   check('playoff odds: same number on every page', (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).playoff_pct === me.playoff_pct);

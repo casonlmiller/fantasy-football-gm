@@ -2,6 +2,8 @@
 
 Ranked list for the improvement rounds. The top open item is next. One small change per round, each with a test and an entry in [improvement-log.md](improvement-log.md).
 
+Item numbers stay fixed, so finished ones leave gaps.
+
 Order: data that cannot be fetched again later, contradictions between pages, known gaps, then advice rules. An advice rule only changes if it wins on seasons it was not fitted on and its 95% range excludes zero. Ideas the log rejected are not listed again.
 
 ## 1. Data we can't get back
@@ -12,7 +14,6 @@ Order: data that cannot be fetched again later, contradictions between pages, kn
 
 Found on 2026-12-21 by building every page for Boomer Scoobs and CFFL before the Monday night game:
 
-6. **"Prioritise waiver adds" beside "no pickups are suggested"** (Boomer Scoobs, title chances over).
 7. **"Available in another league" lists players on injured reserve** (Puka Nacua for CFFL), whom the waivers page leaves out.
 8. **Two answers on draft picks.** The league page lists 2026 picks, which have been used; the Dynasty tab leaves them out.
 
@@ -33,3 +34,4 @@ Found on 2026-12-21 by building every page for Boomer Scoobs and CFFL before the
 - Round 17: bring the hosted copy's history into the local copy (was item 2).
 - Round 18: one matchup score on every page (was item 4).
 - Round 19: the waivers page explains why it is empty after the games (was item 5).
+- Round 20: no call for waiver adds once the title is gone (was item 6).

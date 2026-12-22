@@ -377,6 +377,16 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Limits.** Sleeper's own rules on dropping players after kickoff were not checked. While one bench player is still unlocked, the page judges pickups against dropping him only.
 
+## Round 20: no call for waiver adds once the title is gone
+
+**Change.** The strategy panel no longer says "Your bench is thin: prioritise waiver adds for injury insurance" when the title is out of reach.
+
+**Why.** Boomer Scoobs showed that line beside a weekly plan that said "Your title chances are over, so no pickups are suggested". In a dynasty league it also clashed with the panel's own advice to use bench spots on young players.
+
+**Checked.** 2 new tests, and both real leagues: the line is gone for Boomer Scoobs and nothing changed for CFFL.
+
+**Limits.** A wording fix, not a tested rule. No pickup, drop or lineup advice changed.
+
 ## Deployed
 Rounds 15 and later are not deployed.
 

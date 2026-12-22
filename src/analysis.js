@@ -724,7 +724,8 @@ export function strategy(ctx, odds, table, strength) {
   else if (pct >= 30) { label = 'Bubble'; advice.push('Prioritise immediate wins: maximise this week\'s projection and stream favourable matchups.'); }
   else { label = ctx.leagueType === 'Dynasty' ? 'Rebuild candidate' : 'Long shot'; advice.push(ctx.leagueType === 'Dynasty' ? (ctx.trading.open ? 'Consider selling older producers for younger players and picks.' : 'Use bench spots on young players now; sell older producers once trading reopens after the season.') : 'Use waivers on players who could earn a bigger role; keep starting your highest projections.'); }
   if (depthRank <= Math.ceil(table.length / 3)) advice.push(`Your bench is among the deepest in the league${ctx.trading.open ? ': look for 2-for-1 consolidation trades' : ''}.`);
-  if (depthRank > table.length - Math.ceil(table.length / 3)) advice.push('Your bench is thin: prioritise waiver adds for injury insurance.');
+  // Without title hopes the weekly plan suggests no pickups, so do not ask for them here either.
+  if (depthRank > table.length - Math.ceil(table.length / 3) && po?.title_hopes !== false) advice.push('Your bench is thin: prioritise waiver adds for injury insurance.');
   if (odds?.stakes) advice.unshift(odds.stakes);
   if (ctx.trading.last_week) advice.unshift(ctx.trading.note);
   if (myStr?.weaknesses.length) advice.push(`Weakest starting group vs league median: ${myStr.weaknesses.join(', ')}.`);
