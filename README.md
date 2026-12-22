@@ -1,15 +1,31 @@
-# Fantasy Football GM: backend
+# Fantasy Football GM
 
 A Cloudflare Worker that monitors your Sleeper leagues on a schedule, stores snapshots in D1, detects changes, sends email alerts and a daily briefing through Resend, and serves everything to your Claude dashboard as an MCP connector.
 
 It is **advisory and read-only on Sleeper.** It only sends GET requests to Sleeper's public API, never asks for a password, and has no code that sets lineups, adds or drops players, or makes waiver claims or trades.
+
+> **Status, December 21, 2026:** the hosted copy is scheduled to shut down on December 22, 2026. After that, run it [on your own computer](#run-it-on-your-own-computer) or [deploy it again](#deploy-about-20-minutes-from-a-computer). The Report Card and Dynasty tabs, draft pick values and the newest pickup rules were never deployed.
+
+## What it does
+
+| Tab | What you get |
+|---|---|
+| GM Dashboard, All Leagues | Record, matchup, estimated chance to win, playoff odds and the daily briefing |
+| My Team, Start/Sit | The best legal lineup by projection, what to change, and a backup plan for Questionable players |
+| Waivers | Pickups ranked by what they add to your lineup, with who to drop |
+| Trade Center | Evaluates a trade for both teams, draft picks included, and finds 1-for-1 ideas |
+| Dynasty | Team values with draft picks, aging players, whether to contend or rebuild, and 1-for-1, 1-for-2 and 2-for-1 ideas (hidden for redraft leagues) |
+| Report Card | Your score, the advised lineup and the best possible lineup for each finished week, and how suggested pickups did |
+| Zero Starters | Every starter in the league who scored zero or less, by week, season and manager |
+| Player Research, League Intelligence | Player details, team strengths and a check of the scoring math |
+| Alerts, Settings | Alert history, notifications, refresh intervals and invited people |
 
 ## How the pieces fit
 
 ```
 Sleeper API (official) ─┐
 Sleeper projections/stats/schedule (unofficial) ─┼─► Cloudflare Worker ── D1 (snapshots, alerts, settings, history)
-ESPN scoreboard (unofficial, kickoff times) ─┘        │   ├─ Cron every 15 min → refresh → detect → email (Resend)
+ESPN, FantasyCalc, nflverse, Open-Meteo ─────────┘    │   ├─ Cron every 15 min → refresh → detect → email (Resend)
                                                       │   └─ /mcp/<token> → Claude custom connector "Fantasy Football GM"
                                                       ▼
                                    Claude dashboard artifact (and any Claude chat)
@@ -19,7 +35,7 @@ The artifact page cannot call outside websites, so it reaches the Worker only th
 
 ## Deploy (about 20 minutes, from a computer)
 
-1. **Prerequisites:** Node 20+, a Cloudflare account on the **Workers Paid plan ($5/month)**, and a free Resend account. The Free plan's 10 ms CPU limit is too small to process Sleeper's player database.
+1. **Prerequisites:** Node 22.5+, a Cloudflare account on the **Workers Paid plan ($5/month)**, and a free Resend account. The Free plan's 10 ms CPU limit is too small to process Sleeper's player database.
 2. In this folder, run `npm install`, then `npx wrangler login`.
 3. Run `npx wrangler d1 create ffgm`, then paste the `database_id` it prints into `wrangler.toml`.
 4. Set the secrets:
@@ -36,8 +52,9 @@ The artifact page cannot call outside websites, so it reaches the Worker only th
    - Name: **`Fantasy Football GM`** (exactly; the dashboard looks for this name)
    - URL: `https://<worker>/mcp/<ACCESS_TOKEN>`
    - Leave OAuth empty.
-8. Open the dashboard artifact, choose **Allow** when Claude asks about the connector, and enter your Sleeper username. The first load takes up to a minute.
-9. Optional: set `DASHBOARD_URL` in `wrangler.toml` to the artifact's URL and redeploy, so emails link back to the dashboard.
+8. Publish `artifact-dashboard.html` as a claude.ai artifact that declares the `mcp` capability with the connector's 25 `gm_*` tools, plus `sample` for the AI assistant. A tool that is not declared cannot be used by the page.
+9. Open the dashboard artifact, choose **Allow** when Claude asks about the connector, and enter your Sleeper username. The first load takes up to a minute.
+10. Optional: set `DASHBOARD_URL` in `wrangler.toml` to the artifact's URL and redeploy, so emails link back to the dashboard.
 
 ### Sharing with league-mates
 
@@ -64,9 +81,43 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 | Duplicate suppression | Press *Simulate* a second time; it reports "duplicates suppressed: 1+" and sends no email |
 | Manual job trigger | `curl -X POST "https://<worker>/run/<TOKEN>?job=tick"` (also `refresh`, `briefing`, `test-email`, `simulate`) |
 
-## Local tests
+## Run it on your own computer
 
-`npm test` runs 264 checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders every dashboard view in headless Chrome against that backend.
+This needs no Cloudflare plan. It works while the two programs below are running.
+
+1. Install Node 22.5+ and run `npm install`.
+2. Create a file named `.dev.vars` with one line, `ACCESS_TOKEN=` followed by a long random string of letters and digits. Git ignores this file.
+3. Start the backend: `npx wrangler dev --port 8787`. Its database is kept in `.wrangler/`.
+4. In a second terminal, start the page: `node test/ui/preview-live.mjs 8790`, then open `http://localhost:8790`.
+5. The first time, enter your Sleeper username.
+
+Differences from the hosted version:
+
+- The 15-minute schedule does not run by itself, so press **Refresh now** to update. A refresh before kickoff also saves that week's lineup advice for the Report Card.
+- The daily briefing is not automatic. **Settings → Send today's briefing now** creates it and saves its suggested pickups for the Report Card.
+- The AI assistant is not available.
+- It does not include the hosted copy's history.
+
+## Tests
+
+`npm test` runs 264 checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders the dashboard in headless Chrome against that backend; it needs Playwright, and its import path must be changed to match your computer.
+
+## Backtests
+
+The advice rules are tested on past seasons. Results, limits and rejected ideas are in [docs/improvement-log.md](docs/improvement-log.md). Each script only reads public data and lists its exact arguments at the top of the file. Run them with `node --no-warnings tools/<name>`.
+
+| Script | Question it answers |
+|---|---|
+| `backtest.mjs` | How often does the higher-projected player score more? |
+| `weighttest.mjs` | Should Sleeper and ESPN projections be weighted by position? (No) |
+| `flagtest.mjs` | Do the flags on player cards add anything to projections? |
+| `oddstest.mjs` | How accurate are the win and playoff odds? |
+| `pickuptest.mjs` | When is a waiver pickup worth it, and who is safest to drop? |
+| `agetest.mjs` | How well do starters hold up with age? |
+| `report-card.mjs` | How did your lineups compare with projections and the best possible? |
+| `grade-briefings.mjs` | Were the start/sit tips in stored briefings right? |
+
+Set `HISTORY_CACHE` to a folder to keep downloads for `weighttest`, `pickuptest`, `agetest` and `report-card`. The first download of four seasons takes about 6 minutes.
 
 ## Monitoring schedule (defaults; change them in Settings)
 
@@ -88,11 +139,13 @@ You can also use the connector in any Claude chat, for example: "Using Fantasy F
 ## Data sources and honesty notes
 
 - **Official:** Sleeper league, roster, user, matchup, transaction, traded-pick, player and trending endpoints.
-- **Unofficial (may break without notice):** Sleeper's weekly projections, weekly stats and NFL schedule endpoints, and ESPN's public scoreboard (kickoff times and game locks). When one fails, the last good copy is kept and the dashboard shows its age.
-- **Not available for free, so not used:** FantasyPros, paid projections, news articles, Vegas lines and weather. Sleeper's API exposes only an injury status and a news timestamp, not news text.
+- **Unofficial (may break without notice):** Sleeper's weekly projections, weekly stats and NFL schedule endpoints, and ESPN's public scoreboard (kickoff times, game locks and betting lines), weekly projections and news headlines. When one fails, the last good copy is kept and the dashboard shows its age.
+- **Other free sources:** FantasyCalc (trade values, draft picks included), nflverse (official injury and practice reports), DynastyProcess (player ID map), ffopportunity (expected points) and Open-Meteo (kickoff weather).
+- **Projections** are the plain average of Sleeper's and ESPN's. Betting lines, weather, news and practice reports are shown as context and never change a projection.
+- **Not used:** FantasyPros and paid projections.
 - **Deterministic:** scoring, eligibility, lineup optimization (Hungarian assignment), waiver value and trade deltas.
 - **Simple models with stated assumptions:** matchup win chance and playoff odds (a simulation from projected lineups, tested on past league seasons with `tools/oddstest.mjs`) and likely scoring ranges (the middle half of past scores for that projection, see `src/calibration.js`).
-- **Rules of thumb, labelled as such:** FAAB bid ranges and the Accept/Decline thresholds for trades.
+- **Rules of thumb, labelled as such:** FAAB bid ranges, the Accept/Decline thresholds for trades, and the Dynasty tab's direction and trade ideas. In a dynasty league with nothing left to win this season, trades are judged on trade value instead of your lineup.
 - **Waivers:** the API does not say whether an available player is on waivers or a free agent, and Sleeper's waiver-day setting is ambiguous, so deadlines point you to Sleeper rather than guessing.
 
 ## Security
