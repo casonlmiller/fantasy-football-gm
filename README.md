@@ -96,7 +96,11 @@ Differences from the hosted version:
 - The 15-minute schedule does not run by itself, so press **Refresh now** to update. A refresh before kickoff also saves that week's lineup advice for the Report Card.
 - The daily briefing is not automatic. **Settings → Send today's briefing now** creates it and saves its suggested pickups for the Report Card.
 - The AI assistant is not available.
-- It does not include the hosted copy's history.
+- It does not include the hosted copy's history. To add the briefings, alerts and saved advice from a database export, stop the backend and run the line below. It shows what it would add; add `--write` to import.
+
+```sh
+node --no-warnings tools/import-backup.mjs <file.sql>
+```
 
 ## Tests
 

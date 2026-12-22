@@ -345,6 +345,16 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Limits.** It only saves when someone runs it. The last weeks of one season are too little to test a rule. The kickoff forecast is not saved.
 
+## Round 17: the hosted copy's history can be brought into the local copy
+
+**Change.** `tools/import-backup.mjs` reads a database export and copies daily briefings, alerts and saved advice into the local database. It only reports unless `--write` is given, never changes what is already there, and leaves out people who are not in the local copy. Alerts that were still open arrive as closed.
+
+**Why.** The hosted copy shuts down on 2026-12-22. Its briefings are the only record of the advice as it was given, and nothing could read the export.
+
+**Checked.** 8 new tests, and a real export of the local database (`wrangler d1 export --local`) imported into a scratch copy: 37 alerts and 1 briefing added, 2 saved lineups skipped because they were already there, nothing added on a second run.
+
+**Limits.** Not run on the hosted export, which does not exist until 2026-12-22. The hosted copy never ran round 15, so it has no saved lineups to grade.
+
 ## Deployed
 Rounds 15 and later are not deployed.
 
