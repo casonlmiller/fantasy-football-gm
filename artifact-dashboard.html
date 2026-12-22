@@ -551,7 +551,8 @@ function viewDashboard() {
   // The moves block already covers lineup optimisation and flagged starters; list everything else here.
   const otherActions = queue.filter(a => a.kind !== 'optimize' && !(a.kind === 'waiver' && (L.plan?.pickups || []).some(p => p.add.id === a.player)) && !(a.category === 'injury' || ['out', 'bye', 'empty', 'risk'].includes(a.kind)));
   const urgent = (S.alerts || []).filter(a => !a.simulated && ['new', 'read'].includes(a.status) && a.severity !== 'info' && (!a.league_id || a.league_id === S.leagueId) && !String(a.dedupe_key || '').startsWith('lineup:') && !String(a.dedupe_key || '').startsWith('starter:')).slice(0, 4);
-  const myProj = lu?.optimal_total ?? m?.my_projected, oppProj = m?.opp_projected;
+  // `score` is what every page shows; an older Worker does not send it.
+  const sc = m?.score, myProj = sc?.mine ?? lu?.optimal_total ?? m?.my_projected, oppProj = sc?.theirs ?? m?.opp_projected, live = sc && sc.basis !== 'projected';
   const total = Math.max(1, (myProj || 0) + (oppProj || 0));
   return `<div class="view-title"><h2>${esc(L.league.name)}</h2><span class="muted small">${esc(L.league.format.join(' · '))} · ${esc(L.league.type)} · ${L.league.total_rosters} teams</span></div>
   ${sectionErr(`league:${S.leagueId}`)}
@@ -563,10 +564,10 @@ function viewDashboard() {
     <div class="tile"><span>Lineup</span><b class="${lu && lu.gain < 0.05 ? 'good' : ''}">${lu ? (lu.gain < 0.05 ? 'Set' : sfx(lu.gain)) : '—'}</b><em>${lu ? (lu.gain < 0.05 ? 'already optimal' : L.plan?.pickups?.length ? 'pts without a pickup' : 'pts available this week') : 'no active week'}</em></div>
   </div>
   <div class="grid cols-2">
-    ${panel(`Week ${esc(L.season.week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · optimal lineup</span></div><span class="vs">VS</span>
-      <div class="side-r"><span class="small muted">${esc(m.opponent.team)}</span><span class="big num">${fx(oppProj)}</span><span class="small muted">${fx(m.opp_points)} scored · their lineup</span></div></div>
+    ${panel(`Week ${esc(L.season.week ?? '')} matchup`, m && m.opponent ? `<div class="mbar"><div class="side-l"><span class="small muted">${esc(L.me?.team)}</span><span class="big num">${fx(myProj)}</span><span class="small muted">${fx(m.my_points)} scored · ${live ? (sc.basis === 'final' ? 'final' : 'expected') : 'optimal lineup'}</span></div><span class="vs">VS</span>
+      <div class="side-r"><span class="small muted">${esc(m.opponent.team)}</span><span class="big num">${fx(oppProj)}</span><span class="small muted">${fx(m.opp_points)} scored · ${live ? (sc.basis === 'final' ? 'final' : 'expected') : 'their lineup'}</span></div></div>
       <div class="bar" role="img" aria-label="Projected share"><i style="width:${((myProj || 0) / total * 100).toFixed(1)}%"></i></div>
-      <div class="small muted">${lu?.posture_note ? esc(lu.posture_note) : ''} Projected margin ${lu?.projected_margin != null ? `${lu.projected_margin > 0 ? '+' : ''}${fx(lu.projected_margin)}` : '—'}.</div>${chanceLine(L)}`
+      <div class="small muted">${lu?.posture_note ? esc(lu.posture_note) : ''} ${live ? (sc.basis === 'final' ? 'Final margin' : 'Expected margin') : 'Projected margin'} ${lu?.projected_margin != null ? `${lu.projected_margin > 0 ? '+' : ''}${fx(lu.projected_margin)}` : '—'}.</div>${chanceLine(L)}`
       : m?.bye_week ? `<p class="muted">${esc(m.label ? `${m.label}: no game this week.` : 'Bye week in your league.')}</p>` : `<p class="muted">${esc(m?.label || 'No matchup this week.')}</p>`)}
     ${panel('Daily briefing', briefingSummary(), `<button class="btn small" data-act="briefing">${S.briefing ? 'Regenerate' : 'Open'}</button>`)}
   </div>
@@ -581,7 +582,7 @@ function viewDashboard() {
 /* Tested estimates from src/odds.js; nothing is shown when the Worker sends none. */
 function chanceLine(L) {
   const c = L.matchup?.chance; if (!c || c.pct == null) return '';
-  return `<details class="small"><summary>About <b>${c.pct}%</b> to win with your best current lineup${c.in_progress ? `, heading for ${fx(c.my_expected)} – ${fx(c.opp_expected)}` : c.opp_expected - L.matchup.opp_projected > 1 ? `, if they also fix theirs (best: ${fx(c.opp_expected)})` : ''}</summary><p class="muted">${esc(c.note)}</p></details>`;
+  return `<details class="small"><summary>About <b>${c.pct}%</b> to win with your best current lineup${c.in_progress ? ', counting points already scored' : c.opp_expected - L.matchup.opp_projected > 1 ? `, if they also fix theirs (best: ${fx(c.opp_expected)})` : ''}</summary><p class="muted">${esc(c.note)}</p></details>`;
 }
 function ifLine(L) {
   const p = L.playoff; if (p.if_win == null || p.if_lose == null) return '';
@@ -637,7 +638,7 @@ function viewAll() {
     <div class="row"><span class="tag">${esc(l.type)}</span>${l.format.map(f => `<span class="tag">${esc(f)}</span>`).join('')}</div>
     <div class="tiles"><div class="tile"><span>Record</span><b>${esc(l.record || '—')}</b><em>#${l.rank ?? '—'} of ${l.teams}</em></div><div class="tile"><span>Playoffs</span>${l.playoff_status ? `<b style="font-size:1rem">${esc(l.playoff_status.label)}</b><em>bracket</em>` : `<b>${l.playoff_pct != null ? `${l.playoff_pct}%` : '—'}</b><em>model</em>`}</div></div>
     ${l.playoff_stakes ? `<div class="small"><b>${esc(l.playoff_stakes)}</b></div>` : ''}
-    ${l.matchup ? `<div class="small">vs <b>${esc(l.matchup.opponent || '—')}</b>: ${fx(l.matchup.my_projected)} – ${fx(l.matchup.opp_projected)} projected${l.matchup.chance?.pct != null ? ` · about ${l.matchup.chance.pct}% to win` : ''}</div>` : ''}
+    ${l.matchup ? `<div class="small">vs <b>${esc(l.matchup.opponent || '—')}</b>: ${fx(l.matchup.score?.mine ?? l.matchup.my_projected)} – ${fx(l.matchup.score?.theirs ?? l.matchup.opp_projected)} ${{ final: 'final', in_progress: 'expected' }[l.matchup.score?.basis] || 'projected'}${l.matchup.chance?.pct != null ? ` · about ${l.matchup.chance.pct}% to win` : ''}</div>` : ''}
     <div class="small">${l.issues ? `<span class="tag bad">${l.issues} starter issue${l.issues > 1 ? 's' : ''}</span>` : l.lineup_gain >= 0.05 ? `<span class="tag warn">Lineup: ${sfx(l.lineup_gain)} pts available</span>` : '<span class="tag good">Lineup set</span>'}</div>
     ${l.top_waiver ? `<div class="small muted">Best add: ${esc(l.top_waiver.name)} (${esc(l.top_waiver.pos)}), score ${fx(l.top_waiver.score)}</div>` : ''}</section>`).join('')}</div>
   ${panel('Action queue', ov.action_queue.length ? `<div class="stack">${ov.action_queue.map(a => item(a)).join('')}</div>` : '<p class="muted">Nothing pending.</p>')}

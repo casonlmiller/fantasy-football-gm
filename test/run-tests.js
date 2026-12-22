@@ -12,7 +12,7 @@ import { blendProjection, espnStatLine } from '../src/projections.js';
 import { finalWeek, planSummary, choosePickup } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
-import { playoffOdds } from '../src/analysis.js';
+import { playoffOdds, matchupScore } from '../src/analysis.js';
 import { teamOutlook, winChance } from '../src/odds.js';
 import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
@@ -186,6 +186,16 @@ check('playoff odds computed with assumptions', d1.playoff.available && d1.stand
   check('win chance: certain once every game is over', winChance(won, lost) === 1 && winChance(lost, won) === 0 && winChance(won, won) === 0.5);
   const me = d1.standings.find(s => s.is_me), p = d1.playoff, c = d1.matchup.chance;
   check('matchup chance agrees with the expected scores', c.pct >= 1 && c.pct <= 99 && (c.my_expected === c.opp_expected || (c.my_expected > c.opp_expected) === (c.pct >= 50)), JSON.stringify(c).slice(0, 120));
+  {
+    const ov = (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).matchup, br = (await call('gm_briefing', {})).outlook.find(o => o.league_id === d1.league.id), s = d1.matchup.score, lu = d1.lineup;
+    check('matchup: league page, overview and briefing show the same two numbers', JSON.stringify(ov.score) === JSON.stringify(s) && br.matchup.includes(`${s.mine} – ${s.theirs}`) && lu.projected_margin === s.margin, br.matchup);
+    check('matchup: the note never contradicts the chance to win', (s.margin >= 0) === (c.pct >= 50) && (lu.posture !== 'underdog' || c.pct < 50) && (lu.posture !== 'favored' || c.pct > 50), `${lu.posture} ${c.pct}%`);
+    // CFFL, 2026-12-21: 11.7 behind by projection, but 10 ahead once points scored were counted.
+    const base = { opponent: { team: 'x' }, my_projected: 140, opp_projected: 156.3 }, chance = { my_expected: 165.7, opp_expected: 155.7 };
+    const before = matchupScore({ ...base, chance: { ...chance, in_progress: false, over: false } }, 144.61), during = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: false } }, 144.61), after = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: true } }, 144.61);
+    check('matchup: projections before kickoff, points scored count once games start', before.basis === 'projected' && before.margin === -11.7 && during.basis === 'in_progress' && during.margin === 10 && after.basis === 'final', JSON.stringify([before, during, after]));
+    check('matchup: no score without an opponent, projections when there is no estimate', matchupScore({ bye_week: true }, 100) === null && matchupScore({ ...base, chance: null }, 144.61).basis === 'projected');
+  }
   check('playoff odds: shares add up to the number of playoff spots', Math.abs(d1.standings.reduce((t, s) => t + s.playoff_pct, 0) - 100 * d1.league.playoff_teams) <= d1.standings.length, JSON.stringify(d1.standings.map(s => s.playoff_pct)));
   check('playoff odds: same number on every page', (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).playoff_pct === me.playoff_pct);
   check('rooting guide: only other teams\' games that matter', Array.isArray(p.rooting) && p.rooting.every(g => g.pct_if - g.pct_else >= 4 && ![g.root_for, g.against].includes(me.team)));

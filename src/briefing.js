@@ -45,7 +45,7 @@ export async function buildBriefing(env, { now = Date.now(), record = false } = 
     const me = table.find(t => t.is_me);
     out.outlook.push({ league: ctx.league.name, league_id: ctx.leagueId, link: sleeperLeagueUrl(ctx.leagueId), record: me ? `${me.wins}-${me.losses}${me.ties ? `-${me.ties}` : ''}` : null, rank: me?.rank, teams: table.length,
       playoff_pct: strat?.playoff_pct ?? null, label: strat?.label, advice: strat?.advice?.[0] || null,
-      matchup: matchup?.opponent ? `vs ${matchup.opponent.team}: ${lineup?.optimal_total ?? '—'} – ${matchup.opp_projected ?? '—'} projected` : null });
+      matchup: matchup?.opponent ? `vs ${matchup.opponent.team}: ${matchup.score.mine ?? '—'} – ${matchup.score.theirs ?? '—'} ${{ final: 'final', in_progress: 'expected, points so far included', projected: 'projected' }[matchup.score.basis]}` : null });
   }
   const rank = { critical: 0, important: 1, info: 2 };
   out.actions.sort((a, b) => rank[a.severity] - rank[b.severity] || (b.gain ?? 0) - (a.gain ?? 0));

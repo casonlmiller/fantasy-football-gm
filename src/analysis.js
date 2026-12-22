@@ -243,8 +243,19 @@ export function card(ctx, pid) {
     market: p.market?.value ?? null, flags: p.flags };
 }
 
+/**
+ * The two numbers every page shows for this week's matchup. Before kickoff: my best lineup and theirs as set, by projection.
+ * Once games have started: points already scored plus what is still to come, the same numbers the chance to win uses.
+ */
+export function matchupScore(matchup, optimalTotal) {
+  if (!matchup?.opponent) return null;
+  const c = matchup.chance, started = !!c && (c.in_progress || c.over);
+  const mine = started ? c.my_expected : r1(optimalTotal ?? matchup.my_projected), theirs = started ? c.opp_expected : matchup.opp_projected;
+  return { basis: c?.over ? 'final' : started ? 'in_progress' : 'projected', mine, theirs, margin: mine != null && theirs != null ? r1(mine - theirs) : null };
+}
+
 /** Lineup analysis for my team (current vs optimal). */
-export function lineupAnalysis(ctx, opponentProjected) {
+export function lineupAnalysis(ctx, matchup = null) {
   const r = ctx.myRoster;
   if (!r || !ctx.week) return null;
   const opt = lineupFor(ctx, r, 'value');
@@ -264,9 +275,9 @@ export function lineupAnalysis(ctx, opponentProjected) {
   // Would each projection source, on its own, also prefer the recommended lineup over the current one?
   const bySource = (ids, src) => ids.reduce((t, pid) => { const p = ctx.pinfo(pid); return t + (p ? (p.value ? p.proj_by?.[src] ?? p.value : 0) : 0); }, 0);
   const sourceCheck = opt.gain >= 0.05 && ctx.shared.espnFresh ? Object.fromEntries(['sleeper', 'espn'].map(s => [s, r1(bySource(opt.optimal, s) - bySource(opt.current, s))])) : null;
-  const margin = opponentProjected != null ? r1(opt.optimal_total - opponentProjected) : null;
+  const score = matchupScore(matchup, opt.optimal_total), margin = score?.margin ?? null;
   let posture = null;
-  if (margin != null) {
+  if (margin != null && score.basis !== 'final') {
     posture = margin >= 10 ? 'favored' : margin <= -10 ? 'underdog' : 'close';
   }
   return {
@@ -286,7 +297,7 @@ export function lineupAnalysis(ctx, opponentProjected) {
     locked: opt.locked, issues,
     game_plan: gamePlan({ slots: ctx.slots, optimal: opt.optimal, pool: activePool(r), pinfo: ctx.pinfo }),
     posture, projected_margin: margin,
-    posture_note: posture === 'underdog' ? 'Projected to lose by 10+. Still start the highest projections: in backtests, chasing upside did not produce more big weeks or wins.'
+    posture_note: score?.basis === 'final' ? 'Every game in this matchup is over.' : posture === 'underdog' ? 'Projected to lose by 10+. Still start the highest projections: in backtests, chasing upside did not produce more big weeks or wins.'
       : posture === 'favored' ? 'Projected to win by 10+. Still start the highest projections: in backtests, "safe" lineups were not safer.'
       : posture === 'close' ? 'Close matchup: start the highest projections.' : null,
   };
@@ -759,7 +770,8 @@ export async function leagueDashboard(env, leagueId, shared) {
   if (!ctx) return null;
   const table = teamTable(ctx);
   const matchup = matchupInfo(ctx);
-  const lineup = lineupAnalysis(ctx, matchup?.opp_projected ?? null);
+  const lineup = lineupAnalysis(ctx, matchup);
+  if (matchup) matchup.score = matchupScore(matchup, lineup?.optimal_total);
   const odds = playoffOdds(ctx);
   const strength = positionalStrength(ctx);
   const strat = strategy(ctx, odds, table, strength);
@@ -809,7 +821,8 @@ export function lineupMoveText(lineup) {
 export function leagueActions(ctx, settings) {
   const actions = [];
   const matchup = matchupInfo(ctx);
-  const lineup = lineupAnalysis(ctx, matchup?.opp_projected ?? null);
+  const lineup = lineupAnalysis(ctx, matchup);
+  if (matchup) matchup.score = matchupScore(matchup, lineup?.optimal_total);
   // No fantasy game this week (playoff bye, eliminated): the lineup doesn't count, so nothing to fix.
   if (lineup && ctx.playoffs?.plays !== false) {
     // Questionable starters stay 'info' here; alerts.js promotes them to 'important' near kickoff.
@@ -863,7 +876,7 @@ export async function overview(env) {
       record: meRow ? `${meRow.wins}-${meRow.losses}${meRow.ties ? `-${meRow.ties}` : ''}` : null, rank: meRow?.rank ?? null, teams: table.length,
       pf: meRow?.pf ?? null, playoff_pct: odds.teams?.find(t => t.roster_id === meRow?.roster_id)?.playoff_pct ?? null,
       playoff_status: ctx.playoffs, playoff_stakes: odds.stakes || null,
-      matchup: matchup?.opponent ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, my_points: matchup.my_points, opp_points: matchup.opp_points, chance: matchup.chance } : null,
+      matchup: matchup?.opponent ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, score: matchup.score, my_points: matchup.my_points, opp_points: matchup.opp_points, chance: matchup.chance } : null,
       lineup_gain: lineup?.gain ?? null, issues: lineup?.issues.filter(i => i.severity !== 'info').length ?? 0,
       top_waiver: waivers.candidates[0] ? { name: waivers.candidates[0].player.name, pos: waivers.candidates[0].player.pos, score: waivers.candidates[0].score } : null,
     });

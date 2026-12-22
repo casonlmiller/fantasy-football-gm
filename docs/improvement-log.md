@@ -355,6 +355,16 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Limits.** Not run on the hosted export, which does not exist until 2026-12-22. The hosted copy never ran round 15, so it has no saved lineups to grade.
 
+## Round 18: one matchup score on every page
+
+**Change.** The league page, overview, briefing and the lineup note now share one pair of numbers for this week's matchup. Before kickoff it is your best lineup against theirs as set, by projection. Once games start it is points scored plus what is still to come, the same numbers the chance to win uses. A finished matchup says so.
+
+**Why.** On 2026-12-21, before the Monday night game, CFFL showed 144.6 against 156.3 and "Projected to lose by 10+" beside an 84% chance to win: the points already scored were left out of the first two. Boomer Scoobs said "Close matchup: start the highest projections" about a game that was over and lost by 42.4.
+
+**Checked.** 4 new tests, and both real leagues: CFFL now reads 165.7 against 155.7, expected to win by 10, 84%. Boomer Scoobs reads 106.9 against 149.3, final. Both checked in the rendered dashboard.
+
+**Limits.** No forecast changed, only which number is shown. The expected score of a game in progress still assumes a steady pace (round 14).
+
 ## Deployed
 Rounds 15 and later are not deployed.
 
