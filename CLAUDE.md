@@ -48,6 +48,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `matchup.chance` (win estimate) and `playoffOdds` use `weekOutlook`: best lineup by projection, points already scored, share still to play. Constants come from `tools/oddstest.mjs` (`node --no-warnings tools/oddstest.mjs 2023 14 <league ids>`; `ODDS_CACHE=<file>` keeps the download). `playoff.if_win` / `if_lose` are my odds after this week's result; `playoff.rooting` lists other games that move them by 4+ points.
 - Deployed 2026-12-16: dashboard `1797431350-88d9`, Worker `f2e21dde`. Either order works for rolling it back.
 - Do not go back to past scores for the current week: tested worse than a coin flip.
+- `matchupScore()` in `src/analysis.js` (`matchup.score`) is the pair of numbers every page shows for the matchup; never show `opp_projected` next to the chance to win once games have started.
 
 ## Report card, backtests, dynasty mode (round 15, 2026-12-21; NOT deployed)
 - `src/grade.js` (tool `gm_report_card`, tab "Report Card"): `detectAll` saves the fully advised lineup in `recommendations`, frozen player by player at kickoff; the daily briefing saves suggested pickups. Graded once a week is final. Only works while the Worker runs; `tools/report-card.mjs` and `tools/grade-briefings.mjs` work without it.
@@ -94,7 +95,8 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-all.js` runs every `*-tests.js` in parallel (264 checks): `run-tests.js` (end to end, including multi-user isolation), `report-tests.js`, `dynasty-tests.js`, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `docs/backlog.md`: ranked list for the improvement rounds. `tools/snapshot.mjs <username>` saves projections and trade values to `history/` (gitignored; cannot be fetched again, so never delete it). `tools/import-backup.mjs` adds the hosted copy's history to the local database.
+- `test/run-all.js` runs every `*-tests.js` in parallel: `run-tests.js` (end to end, including multi-user isolation), `report-tests.js`, `dynasty-tests.js`, `snapshot-tests.js`, `backup-tests.js`, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands

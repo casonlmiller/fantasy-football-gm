@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 test/ui/*.png
 *.local.txt
+# Saved projections and trade values (tools/snapshot.mjs)
+history/

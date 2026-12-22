@@ -9,10 +9,10 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
-import { finalWeek, planSummary, choosePickup } from '../src/weekplan.js';
+import { finalWeek, planSummary, choosePickup, lookAhead } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
-import { playoffOdds } from '../src/analysis.js';
+import { playoffOdds, matchupScore, strategy } from '../src/analysis.js';
 import { teamOutlook, winChance } from '../src/odds.js';
 import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
@@ -119,6 +119,15 @@ const owned1 = new Set(L1.rosters.flatMap(r => r.players));
 check('A4 waiver candidates are not on any L1 roster', w1.candidates.length > 0 && w1.candidates.every(c => !owned1.has(c.player.id)), `${w1.candidates.length} candidates`);
 check('A4 suggested drops are on my roster', w1.candidates.every(c => !c.drop || L1.rosters[2].players.includes(c.drop.id)));
 check('FAAB suggestion present in FAAB league', w1.faab && w1.candidates[0]?.faab_bid?.high >= 1);
+{
+  check('waivers: no "no drop to suggest" note while someone can go', w1.blocked === null && w1.candidates.length > 0);
+  // Monday evening: every game has started, so the bench is locked.
+  const { withUser, getUser } = await import('../src/users.js'), { waiverAnalysis, buildContext, loadShared } = await import('../src/analysis.js');
+  const uenv = withUser(env, await getUser(env, 'owner')), shared = await loadShared(uenv);
+  const ctx = await buildContext(uenv, 'L1', { ...shared, now: Date.now() + 5 * 86400e3 }), w = waiverAnalysis(ctx), ahead = lookAhead(ctx, []);
+  check('waivers: once the whole bench has played the page says so instead of staying empty', !w.candidates.length && /already played/.test(w.blocked?.text || ''), JSON.stringify(w.blocked)?.slice(0, 120));
+  check('waivers: it then names the same pickups as weeks ahead', ahead.weeks.length === 2 && JSON.stringify(w.blocked.coming) === JSON.stringify(ahead.pickups), `${ahead.pickups.length} pickups`);
+}
 const w2 = await call('gm_waivers', { league_id: 'L2' });
 const owned2 = new Set(L2.rosters.flatMap(r => r.players));
 check('A4 L2 availability is league-specific', w2.candidates.every(c => !owned2.has(c.player.id)) && !w2.faab);
@@ -186,6 +195,24 @@ check('playoff odds computed with assumptions', d1.playoff.available && d1.stand
   check('win chance: certain once every game is over', winChance(won, lost) === 1 && winChance(lost, won) === 0 && winChance(won, won) === 0.5);
   const me = d1.standings.find(s => s.is_me), p = d1.playoff, c = d1.matchup.chance;
   check('matchup chance agrees with the expected scores', c.pct >= 1 && c.pct <= 99 && (c.my_expected === c.opp_expected || (c.my_expected > c.opp_expected) === (c.pct >= 50)), JSON.stringify(c).slice(0, 120));
+  {
+    const ov = (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).matchup, br = (await call('gm_briefing', {})).outlook.find(o => o.league_id === d1.league.id), s = d1.matchup.score, lu = d1.lineup;
+    check('matchup: league page, overview and briefing show the same two numbers', JSON.stringify(ov.score) === JSON.stringify(s) && br.matchup.includes(`${s.mine} – ${s.theirs}`) && lu.projected_margin === s.margin, br.matchup);
+    check('matchup: the note never contradicts the chance to win', (s.margin >= 0) === (c.pct >= 50) && (lu.posture !== 'underdog' || c.pct < 50) && (lu.posture !== 'favored' || c.pct > 50), `${lu.posture} ${c.pct}%`);
+    // CFFL, 2026-12-21: 11.7 behind by projection, but 10 ahead once points scored were counted.
+    const base = { opponent: { team: 'x' }, my_projected: 140, opp_projected: 156.3 }, chance = { my_expected: 165.7, opp_expected: 155.7 };
+    const before = matchupScore({ ...base, chance: { ...chance, in_progress: false, over: false } }, 144.61), during = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: false } }, 144.61), after = matchupScore({ ...base, chance: { ...chance, in_progress: true, over: true } }, 144.61);
+    check('matchup: projections before kickoff, points scored count once games start', before.basis === 'projected' && before.margin === -11.7 && during.basis === 'in_progress' && during.margin === 10 && after.basis === 'final', JSON.stringify([before, during, after]));
+    check('matchup: no score without an opponent, projections when there is no estimate', matchupScore({ bye_week: true }, 100) === null && matchupScore({ ...base, chance: null }, 144.61).basis === 'projected');
+  }
+  {
+    // Boomer Scoobs, 2026-12-21: "prioritise waiver adds" beside a plan that suggested none because the title was gone.
+    const by = d => Object.fromEntries(['QB', 'RB', 'WR', 'TE'].map(p => [p, { depth: d }])), table = [1, 2, 3].map(i => ({ roster_id: i, is_me: i === 1 }));
+    const say = (type, playoffs) => strategy({ leagueType: type, playoffs, settingsL: {}, sc: { mode: 'regular' }, week: 15, trading: { open: false } }, null, table, { teams: { 1: { by_pos: by(1), weaknesses: [] }, 2: { by_pos: by(5) }, 3: { by_pos: by(9) } } }).advice.join(' ');
+    const out = { label: 'x', stage: 'consolation', plays: true, title_hopes: false }, alive = { label: 'x', stage: 'alive', plays: true, title_hopes: true };
+    check('strategy: no call for waiver adds once the title is out of reach', !/waiver adds/.test(say('Dynasty', out)) && !/waiver adds/.test(say('Redraft', out)) && /young players/.test(say('Dynasty', out)));
+    check('strategy: a thin bench still counts while the title is possible', /waiver adds for injury insurance/.test(say('Redraft', alive)));
+  }
   check('playoff odds: shares add up to the number of playoff spots', Math.abs(d1.standings.reduce((t, s) => t + s.playoff_pct, 0) - 100 * d1.league.playoff_teams) <= d1.standings.length, JSON.stringify(d1.standings.map(s => s.playoff_pct)));
   check('playoff odds: same number on every page', (await call('gm_overview', {})).leagues.find(l => l.league_id === d1.league.id).playoff_pct === me.playoff_pct);
   check('rooting guide: only other teams\' games that matter', Array.isArray(p.rooting) && p.rooting.every(g => g.pct_if - g.pct_else >= 4 && ![g.root_for, g.against].includes(me.team)));

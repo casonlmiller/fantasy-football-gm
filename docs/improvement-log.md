@@ -335,8 +335,60 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Sources.** Sleeper matchups and rosters (official); Sleeper and ESPN projections, FantasyCalc values (unofficial); nflverse injuries and player stats. Read 2026-12-21.
 
+## Round 16: saving projections and trade values before they are gone
+
+**Change.** `tools/snapshot.mjs` saves the projections of this week and the next three (Sleeper and ESPN), betting lines with kickoff times, and FantasyCalc trade values. Each run adds one compressed file under `history/` (ignored by git) and never changes an older one. It works without the Worker.
+
+**Why.** Three things could not be tested because this data is overwritten: the weight of coming weeks in the weekly plan, dynasty drops by trade value, and how good projections are one or two weeks early (rounds 10 and 15). The hosted copy shuts down on 2026-12-22, and its database only kept the newest version of each week anyway.
+
+**Checked.** 10 new tests. First real run on 2026-12-21, before the Monday night game: weeks 15 to 18, 475 to 560 Sleeper and 414 to 431 ESPN projections a week, trade values for both leagues' formats, 192 KB, no source failed.
+
+**Limits.** It only saves when someone runs it. The last weeks of one season are too little to test a rule. The kickoff forecast is not saved.
+
+## Round 17: the hosted copy's history can be brought into the local copy
+
+**Change.** `tools/import-backup.mjs` reads a database export and copies daily briefings, alerts and saved advice into the local database. It only reports unless `--write` is given, never changes what is already there, and leaves out people who are not in the local copy. Alerts that were still open arrive as closed.
+
+**Why.** The hosted copy shuts down on 2026-12-22. Its briefings are the only record of the advice as it was given, and nothing could read the export.
+
+**Checked.** 8 new tests, and a real export of the local database (`wrangler d1 export --local`) imported into a scratch copy: 37 alerts and 1 briefing added, 2 saved lineups skipped because they were already there, nothing added on a second run.
+
+**Limits.** Not run on the hosted export, which does not exist until 2026-12-22. The hosted copy never ran round 15, so it has no saved lineups to grade.
+
+## Round 18: one matchup score on every page
+
+**Change.** The league page, overview, briefing and the lineup note now share one pair of numbers for this week's matchup. Before kickoff it is your best lineup against theirs as set, by projection. Once games start it is points scored plus what is still to come, the same numbers the chance to win uses. A finished matchup says so.
+
+**Why.** On 2026-12-21, before the Monday night game, CFFL showed 144.6 against 156.3 and "Projected to lose by 10+" beside an 84% chance to win: the points already scored were left out of the first two. Boomer Scoobs said "Close matchup: start the highest projections" about a game that was over and lost by 42.4.
+
+**Checked.** 4 new tests, and both real leagues: CFFL now reads 165.7 against 155.7, expected to win by 10, 84%. Boomer Scoobs reads 106.9 against 149.3, final. Both checked in the rendered dashboard.
+
+**Limits.** No forecast changed, only which number is shown. The expected score of a game in progress still assumes a steady pace (round 14).
+
+## Round 19: the waivers page explains itself after the games
+
+**Change.** Once every player outside your best lineup has played, the waivers page says that there is no drop to suggest right now and lists the pickups "Weeks ahead" already names, with their injury tag. Before, it said "No available player improves your lineup right now".
+
+**Why.** On the Monday evening of week 15, CFFL's waivers page was empty while the dashboard named three pickups for weeks 16 and 17 (Fernando Mendoza +4.7, Trevor Lawrence +4.1, New Orleans defense +2.4). With a full roster every pickup needs a drop, and players whose game has started were never offered as one.
+
+**Tried and left out.** Offering players who have already played as drops for a later claim, scored by the usual outlook. For CFFL that put Drake Maye first (ruled out, +0.7), again a different answer from the weeks-ahead panel. Scoring such claims by the coming weeks' projections would be a new advice rule, and early projections are untested.
+
+**Checked.** 3 new tests, and both real leagues. Boomer Scoobs still had a bench player to drop, so its page did not change.
+
+**Limits.** Sleeper's own rules on dropping players after kickoff were not checked. While one bench player is still unlocked, the page judges pickups against dropping him only.
+
+## Round 20: no call for waiver adds once the title is gone
+
+**Change.** The strategy panel no longer says "Your bench is thin: prioritise waiver adds for injury insurance" when the title is out of reach.
+
+**Why.** Boomer Scoobs showed that line beside a weekly plan that said "Your title chances are over, so no pickups are suggested". In a dynasty league it also clashed with the panel's own advice to use bench spots on young players.
+
+**Checked.** 2 new tests, and both real leagues: the line is gone for Boomer Scoobs and nothing changed for CFFL.
+
+**Limits.** A wording fix, not a tested rule. No pickup, drop or lineup advice changed.
+
 ## Deployed
-Round 15 is not deployed.
+Rounds 15 and later are not deployed.
 
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 

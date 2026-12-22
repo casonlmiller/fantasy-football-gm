@@ -96,11 +96,15 @@ Differences from the hosted version:
 - The 15-minute schedule does not run by itself, so press **Refresh now** to update. A refresh before kickoff also saves that week's lineup advice for the Report Card.
 - The daily briefing is not automatic. **Settings → Send today's briefing now** creates it and saves its suggested pickups for the Report Card.
 - The AI assistant is not available.
-- It does not include the hosted copy's history.
+- It does not include the hosted copy's history. To add the briefings, alerts and saved advice from a database export, stop the backend and run the line below. It shows what it would add; add `--write` to import.
+
+```sh
+node --no-warnings tools/import-backup.mjs <file.sql>
+```
 
 ## Tests
 
-`npm test` runs 264 checks (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders the dashboard in headless Chrome against that backend; it needs Playwright, and its import path must be changed to match your computer.
+`npm test` runs every check (including multi-user isolation) against the real Worker code, using D1 on SQLite and a mocked Sleeper/ESPN/Resend network built from realistic synthetic data. `test/ui/harness.mjs` renders the dashboard in headless Chrome against that backend; it needs Playwright, and its import path must be changed to match your computer.
 
 ## Backtests
 
@@ -118,6 +122,16 @@ The advice rules are tested on past seasons. Results, limits and rejected ideas 
 | `grade-briefings.mjs` | Were the start/sit tips in stored briefings right? |
 
 Set `HISTORY_CACHE` to a folder to keep downloads for `weighttest`, `pickuptest`, `agetest` and `report-card`. The first download of four seasons takes about 6 minutes.
+
+## Keep projections and trade values
+
+Projections and trade values are overwritten at the source and cannot be downloaded later. To keep a copy for future backtests, run this now and then during the season, ideally early in the week and again shortly before the Sunday games:
+
+```sh
+node --no-warnings tools/snapshot.mjs <your Sleeper username>
+```
+
+Each run adds a file of about 200 KB under `history/`, which git ignores. Include that folder in your own backups.
 
 ## Monitoring schedule (defaults; change them in Settings)
 
