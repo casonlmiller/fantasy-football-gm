@@ -1,12 +1,13 @@
 // Daily GM briefing: built deterministically from current data, stored per local
 // date, emailed once (idempotent across cron ticks).
 import { weeklyPlan, planSummary } from './weekplan.js';
+import { recordPickups } from './grade.js';
 import { loadShared, buildContext, leagueActions, lineupMoveText, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
 import { activeLeagues, getSettings, kvGet, kvPut, ukey, userId } from './store.js';
 import { localParts, hhmmToMin, nowIso, formatLocal } from './time.js';
 import { deliver, channels } from './notify.js';
 
-export async function buildBriefing(env, { now = Date.now() } = {}) {
+export async function buildBriefing(env, { now = Date.now(), record = false } = {}) {
   const shared = await loadShared(env);
   const settings = shared.settings;
   const leagues = await activeLeagues(env);
@@ -26,7 +27,8 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
         moves_text: lineupMoveText(lineup), act_by: lineup.act_by,
         posture: lineup.posture, posture_note: lineup.posture_note });
     }
-    const plan = planSummary(weeklyPlan(ctx));
+    const weekPlan = weeklyPlan(ctx), plan = planSummary(weekPlan);
+    if (record) await recordPickups(env, ctx, weekPlan).catch(e => console.error('report card:', e.message));
     if (plan) out.plans.push({ league: ctx.league.name, league_id: ctx.leagueId, text: plan });
     const topW = waivers.candidates.slice(0, 3);
     if (topW[0] && topW[0].score >= settings.waiver_alert_threshold) waiverOpps++;
@@ -39,7 +41,7 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
       const p = ctx.pinfo(pid);
       if (p?.inj) out.injuries.push({ league: ctx.league.name, player: p.name, pos: p.primary, team: p.team, status: p.inj, body: p.inj_body, starting: (ctx.myRoster.starters || []).includes(pid) });
     }
-    const table = teamTable(ctx), odds = playoffOdds(ctx, 2000), strat = strategy(ctx, odds, table, positionalStrength(ctx));
+    const table = teamTable(ctx), odds = playoffOdds(ctx), strat = strategy(ctx, odds, table, positionalStrength(ctx));
     const me = table.find(t => t.is_me);
     out.outlook.push({ league: ctx.league.name, league_id: ctx.leagueId, link: sleeperLeagueUrl(ctx.leagueId), record: me ? `${me.wins}-${me.losses}${me.ties ? `-${me.ties}` : ''}` : null, rank: me?.rank, teams: table.length,
       playoff_pct: strat?.playoff_pct ?? null, label: strat?.label, advice: strat?.advice?.[0] || null,
@@ -75,7 +77,7 @@ export function briefingEmail(b, tz, dashboardUrl) {
   if (b.outlook.length) html += h('Strategic outlook') + li(b.outlook.map(o => `<li><b>${esc(o.league)}</b>: ${esc(o.record || '—')}, ${o.rank ? `#${o.rank} of ${o.teams}` : ''}${o.playoff_pct != null ? ` · ${o.playoff_pct}% playoff odds (model)` : ''} · ${esc(o.label || '')}${o.matchup ? `<br>${esc(o.matchup)}` : ''}${o.advice ? `<br><span style="color:#8b8d98">${esc(o.advice)}</span>` : ''}</li>`));
   if (b.digest.length) html += h('Other updates') + li(b.digest.slice(0, 12).map(d => `<li>${esc(d.league_name || '')}: ${esc(d.title)}</li>`));
   html += `${dashboardUrl ? `<p style="margin-top:22px"><a style="color:#7aa2ff" href="${esc(dashboardUrl)}">Open the dashboard</a></p>` : ''}
-  <p style="color:#6b6d78;font-size:12px;margin-top:18px">Projections: Sleeper (unofficial feed), scored with each league's settings. Playoff odds are a simple simulation; see assumptions in the dashboard. Advisory only — nothing is changed in Sleeper.</p></div>`;
+  <p style="color:#6b6d78;font-size:12px;margin-top:18px">Projections: Sleeper (unofficial feed), scored with each league's settings. Playoff odds are a simulation from projected lineups; see assumptions in the dashboard. Advisory only — nothing is changed in Sleeper.</p></div>`;
   const text = [`Fantasy GM daily briefing ${b.local_date}`, b.executive_summary, '', ...b.actions.filter(a => a.severity !== 'info').slice(0, 10).map(a => `- [${a.league_name}] ${a.title}: ${a.action}`)].join('\n');
   return { subject: `🏈 GM briefing ${b.local_date}: ${b.actions.filter(a => a.severity !== 'info').length} action${b.actions.filter(a => a.severity !== 'info').length === 1 ? '' : 's'}`, html, text };
 }
@@ -94,7 +96,7 @@ export async function maybeSendBriefing(env, { now = Date.now(), force = false }
   const attemptsKey = ukey(env, `briefing_attempts:${local.date}`);
   const attempts = (await kvGet(env, attemptsKey, 0)) || 0;
   if (!force && attempts >= 3) return { skipped: 'delivery failed 3 times today; see deliveries', local_date: local.date };
-  const b = await buildBriefing(env, { now });
+  const b = await buildBriefing(env, { now, record: true });
   await env.DB.prepare('INSERT INTO briefings (user_id, local_date, data, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, local_date) DO UPDATE SET data = excluded.data, created_at = excluded.created_at')
     .bind(uid, local.date, JSON.stringify(b), nowIso()).run();
   if (!pushes) return { built: true, emailed: false, reason: settings.email_enabled ? 'no notification channel set up (in-app only)' : 'notifications turned off in settings' };

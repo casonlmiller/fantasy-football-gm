@@ -240,7 +240,104 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 
 **Limits.** Both rules are judgements, not backtested. The risk that a Questionable pickup sits is still not subtracted from his projected gain; he only loses to a healthy player who gains as much.
 
+## Round 14: playoff odds that use projections, and a tested chance to win
+
+**Change.** Playoff odds now start from each team's best projected lineup instead of only its past scores, and count points already scored once games begin. The app also shows your chance to win this week's matchup, and your playoff odds if you win or lose it, and which other games this week to root for. A week Sleeper has already counted in the standings is no longer simulated again.
+
+**Why.** The old odds were never tested, and their single-game chances were worse than a coin flip. When the old model gave a team 80% or more, it won 69% of the time.
+
+**Evidence.** `tools/oddstest.mjs`: Boomer Scoobs 2023-2026 and CFFL 2024-2026, regular-season weeks, lower is better.
+
+| Log loss | Coin flip | Old model | New model |
+|---|---|---|---|
+| One game, 360 real matchups | 0.693 | 0.712 | **0.623** |
+| One game, all 2,960 same-week pairs | 0.693 | 0.720 | **0.637** |
+| Playoff odds, 1-3 weeks left | 0.245 | 0.256 | **0.226** |
+| Playoff odds, 4-6 weeks left | 0.356 | 0.363 | **0.345** |
+| Playoff odds, 7+ weeks left | 0.474 | 0.554 | 0.474 |
+
+| Projected lead | 0-5 | 5-10 | 10-15 | 15-25 | 25+ |
+|---|---|---|---|---|---|
+| Actually won | 52% | 58% | 62% | 70% | 83% |
+| Model says | 53% | 58% | 64% | 71% | 84% |
+
+**Partway through a week.** Same teams, with finished games counted as points and the rest as projections (3,057 to 3,752 pairs per row):
+
+| | Said 50-60% | 60-70% | 70-80% | 80-90% | 90%+ |
+|---|---|---|---|---|---|
+| Before kickoff, won | 54% | 64% | 78% | 85% | 89% |
+| After Sunday's early games, won | 52% | 68% | 79% | 86% | 97% |
+| After Sunday's late games, won | 60% | 70% | 77% | 87% | 98% |
+| Before Monday, won | 59% | 64% | 78% | 91% | 99% |
+
+**Tried and left out.** A separate spread for each position (0.6349 against 0.6349 before kickoff, and no steady gain later). Weighting QB, kicker and defense gaps differently (0.636 against 0.635 on seasons it was not fitted on).
+
+- Past scores added nothing to projections for the current week. For later weeks a mix of both was best.
+- Leaving each season out in turn gave nearly the same single-game result (0.639), so it does not depend on one season.
+
+**Live on 2026-12-16.** CFFL playoff odds went from 67% to 58%: 100% with a win this week, 28% with a loss. The chance to win is 41%. Barbway beating Dooby, or McSkids beating Johnnie Walker Big Band, would each lift the odds to 73%.
+
+**Limits.**
+- With 7 or more weeks left the new odds are no better than treating every remaining game as a coin flip.
+- The playoff test covers only 7 league seasons, the same ones used to choose the model's settings. The old model was slightly better on one of two measures (Brier score) with 4-6 weeks left.
+- Only lineups as actually played were tested for single games. Live odds assume both teams start their best lineup. Scoring the best lineup instead was slightly worse (0.650 against 0.639).
+- The spread (25 points per team) was chosen on the same seasons it is scored on.
+- Sleeper clears projections of players who did not play, which helps the test a little. Without those teams the result was 0.647.
+- While a game is on, the remaining share of its projection is estimated from time since kickoff. Only the gaps between game windows were tested, not games in progress. Other scoring levels are scaled in proportion, also untested.
+
+**Sources.** Sleeper matchups, rosters and league settings (official), Sleeper and ESPN projections (unofficial). Read 2026-12-16.
+
+## Round 15: grading the advice, two backtests, and dynasty mode
+Not deployed. Written and tested locally on 2026-12-21.
+
+**A contradiction fixed.** CFFL showed 100% playoff odds beside "you need other results or points-for". The text compared wins only. It now counts finished games and points for, and says when a loss is safe in every simulation but not yet settled.
+
+**Has the advice helped?** Advice was never saved, so this was rebuilt from 30 stored briefings (Nov 22 to Dec 21). Of the swaps that stood until kickoff, 7 could be graded: 3 were right, projected +27.1 points, really +6.6. That is far too few to judge by. From now on the app saves its advice before kickoff and grades it (Report Card tab).
+
+Whole season, weeks 1-14, starting by the last projections before kickoff against what was really started:
+
+| | You | By projection | Best in hindsight | Weeks projections did better / worse |
+|---|---|---|---|---|
+| Boomer Scoobs | 1709.1 (84.4%) | 1755.3 (86.6%) | 2026.0 | 4 / 4 of the 11 weeks with every starter playing |
+| CFFL | 2057.4 (90.7%) | 2079.9 (91.7%) | 2267.8 | 4 / 2 of 14 |
+
+The Boomer Scoobs total is flattered: three weeks had a starter who did not play, and Sleeper clears those projections. In the other 11 weeks projections were 29.1 points worse there, and 22.5 better in CFFL. No clear edge either way.
+
+**Pickup rules** (`tools/pickuptest.mjs`, both leagues, 2023-2026). Projected gain of the best free agent this week against the real gain, with 95% ranges:
+
+| | 0.5-1 | 1-1.5 | 1.5-2.5 | 2.5-4 |
+|---|---|---|---|---|
+| RB, WR, TE | 1.07 (-0.66 to 2.94) | 1.60 (-0.53 to 3.97) | 4.94 (2.87 to 6.90) | 4.71 (1.86 to 7.39) |
+| DEF | 2.33 (0.88 to 3.77) | 3.11 (1.61 to 4.56) | 4.39 (2.94 to 5.64) | |
+| K | -0.19 (-1.06 to 0.79) | -1.02 (-2.47 to 0.55) | | |
+
+- Changed: a defense is suggested from 1 point up (was 1.5). It paid off in each of the four seasons.
+- Changed: a healthy pickup now beats a Questionable one nobody can cover when he is within 1 point (was 0.05). Questionable players who played fell 0.97 points further short of projection than untagged ones (555 cases; 0.69 to 1.44 by season when measured on ESPN projections alone).
+- Kept: 1.5 points for everyone else, and the drop order. In redraft, ranking drops by three weeks of projections lost 0.32 points a week less, but the range (-0.05 to 0.72) includes zero, on 75 cases.
+- Rejected: taking that point off Questionable players in start/sit. Fitted on other seasons, the changed calls were right 51.3% of the time, and worse than a coin flip in two of four seasons.
+
+**Projection weights by position** (`tools/weighttest.mjs`, 16,907 player-weeks). Rejected. Fitted on three seasons and tested on the fourth, the miss was the same to about 0.001 points every time and changed calls were right 50.5%. The plain average stays.
+
+**Dynasty mode.** Draft picks now have values (FantasyCalc does list them), and the Dynasty tab ranks teams, flags aging players and suggests 1-for-1, 1-for-2 and 2-for-1 trades. Share of a starter's points kept two seasons later, 2012-2025:
+
+| | Youngest band | | | Oldest band |
+|---|---|---|---|---|
+| RB | 24 or less: 72% | 25-26: 60% | 27: 53% | 28+: 39% |
+| WR | 24 or less: 85% | 25-26: 73% | 27-29: 61% | 30+: 42% |
+| TE | 24 or less: 85% | 25-27: 68% | 28-31: 61% | 32+: 45% |
+| QB | 35 or less: 74% | | | 36+: 57% |
+
+**Limits.**
+- Trade values may already price in age; that was not tested. The 4-20% extra for two-for-one offers, the direction labels and the early/middle/late guess for next year's picks are judgements.
+- Only final projections are kept for past weeks, so the weight on future weeks in the weekly plan (0.5) cannot be tested honestly.
+- Two leagues supply all pickup cases, and free agents are those nobody had rostered in that week's matchups. The rule changes were chosen on the same seasons they are measured on.
+- Dynasty drops go by trade value first, which has no history, so that rule is untested.
+
+**Sources.** Sleeper matchups and rosters (official); Sleeper and ESPN projections, FantasyCalc values (unofficial); nflverse injuries and player stats. Read 2026-12-21.
+
 ## Deployed
+Round 15 is not deployed.
+
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 
 2026-12-15 (evening CT): rounds 9-11 went live, in the same order. A full refresh succeeded for every source and closed 93 old alerts, leaving 6 open.
@@ -248,3 +345,5 @@ Those cases overlap heavily (the same free agent counts for several teams), so t
 2026-12-16 (morning CT): round 12 went live, dashboard first, then the Worker. A refresh succeeded for every source, and the live advice showed the corrected pairs and flags.
 
 2026-12-16 (later that morning CT): round 13 went live (Worker only). A live refresh succeeded for every source and the CFFL plan showed the single Daniels move.
+
+2026-12-16 (afternoon UTC): round 14 went live, dashboard first, then the Worker. A live refresh succeeded for every source, and production returned the same CFFL odds as the local test.

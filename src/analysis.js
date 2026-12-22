@@ -1,7 +1,7 @@
 // League analysis: builds a per-league context from stored snapshots and turns
 // it into deterministic recommendations. No network calls happen here.
 import { kvGet, blobGet, snapshotsForLeague, getSettings, activeLeagues } from './store.js';
-import { fantasyPoints, optimizeLineup, starterSlots, eligible, scoringFormat, percentile, mean, stdev, r1, slotLabel } from './scoring.js';
+import { fantasyPoints, optimizeLineup, starterSlots, eligible, scoringFormat, percentile, mean, r1, slotLabel } from './scoring.js';
 import { SOURCES } from './sources.js';
 import { marketFormat } from './extras.js';
 import { blendProjection } from './projections.js';
@@ -10,6 +10,8 @@ import { weeklyPlan, lookAhead, dropOrder } from './weekplan.js';
 import { playoffStatus, lastWeekStakes, stakesText } from './playoffs.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD, TRACK_NOTE, FLAG_EFFECT } from './calibration.js';
 import { gamePlan, planText } from './gameplan.js';
+import { teamOutlook, winChance, TEAM_SD, LEVEL, LATER } from './odds.js';
+import { draftPicks, ageBand } from './dynasty.js';
 
 export const OUT_STATUSES = new Set(['Out', 'IR', 'PUP', 'Sus', 'NFI', 'DNR', 'COV']);
 const RISK_STATUSES = new Set(['Doubtful', 'Questionable']);
@@ -206,7 +208,7 @@ export async function buildContext(env, leagueId, shared) {
   const managerName = r => userById[r?.owner_id]?.display_name || 'Unclaimed';
 
   return {
-    leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner, market, marketAt,
+    leagueId, league, rosters, users, snaps, myRoster, meId, userById, scoring, slots, week, sc, shared, pinfo, teamName, managerName, owner, market, marketValues, marketAt,
     playoffs: playoffStatus({ mode: sc.mode, week, settings: league.settings, winners: snaps.bracket?.data, losers: snaps.lbracket?.data, rosterId: myRoster?.roster_id }),
     trading: tradeWindow({ mode: sc.mode, week, settings: league.settings, games }),
     scheduleKnown, settingsL: league.settings || {}, formatTags: scoringFormat(scoring, league.roster_positions || []),
@@ -305,6 +307,25 @@ export function teamTable(ctx) {
   return rows;
 }
 
+/** Expected final score of a team's best lineup this week (locked players stay put, points already scored count). */
+export function weekOutlook(ctx, roster) {
+  const now = ctx.shared.now ?? Date.now();
+  return teamOutlook(lineupFor(ctx, roster).optimal.map(pid => ctx.pinfo(pid)), now);
+}
+/** Points a team scores in a typical week here; 137 (the tested leagues) before any week is complete. */
+function scoringLevel(ctx) {
+  const pts = Object.entries(ctx.snaps).filter(([k]) => k.startsWith('mh:')).flatMap(([, v]) => v.data.map(x => x.points || 0)).filter(x => x > 0);
+  return pts.length ? mean(pts) : LEVEL;
+}
+function matchupChance(ctx, oppRoster) {
+  if (!oppRoster) return null;
+  const a = weekOutlook(ctx, ctx.myRoster), b = weekOutlook(ctx, oppRoster);
+  if (!(a.mean > 0 && b.mean > 0)) return null;
+  const p = winChance(a, b, scoringLevel(ctx)), over = a.left + b.left === 0;
+  return { pct: over ? null : Math.min(99, Math.max(1, Math.round(100 * p))), my_expected: r1(a.mean), opp_expected: r1(b.mean), in_progress: a.left < 1 || b.left < 1, over,
+    note: `Estimate from the gap between both teams' best lineups. Tested on 360 real matchups and 2,960 same-week team pairs from this app's two original leagues, 2023 to 2026: teams projected 10 to 15 points ahead won 62% of the time. Also tested partway through past weeks, between game windows. While a game is on, it assumes a steady scoring pace; that part is not tested.` };
+}
+
 export function matchupInfo(ctx) {
   const m = ctx.snaps.matchups?.data || [];
   const me = ctx.myRoster;
@@ -324,6 +345,7 @@ export function matchupInfo(ctx) {
     my_points: r1(mine.points ?? 0), opp_points: r1(opp?.points ?? 0),
     my_projected: projOf(mine.starters), opp_projected: projOf(opp?.starters),
     my_remaining_projection: remainingOf(mine.starters), opp_remaining_projection: remainingOf(opp?.starters),
+    chance: matchupChance(ctx, oppRoster),
     opp_starters: (opp?.starters || []).map(pid => (pid === '0' ? null : card(ctx, pid))),
     note: 'Projected totals average Sleeper\'s and ESPN\'s weekly projections (unofficial endpoints), scored with your league settings. Points already scored come from Sleeper matchups.',
   };
@@ -440,6 +462,10 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
   if (!me || !them) throw new Error('Unknown roster');
   const bad = [...give.filter(p => !(me.players || []).includes(p)), ...get.filter(p => !(them.players || []).includes(p))];
   if (bad.length) throw new Error(`Players not on the expected roster: ${bad.join(', ')}`);
+  // Picks travel by id (season:round:original team); each side can only give what it owns.
+  const all = (picks.give || []).length || (picks.get || []).length ? draftPicks(ctx) : [];
+  const pickSide = (ids, roster) => (ids || []).map(id => { const p = all.find(x => x.id === id); if (!p || p.owner !== roster.roster_id) throw new Error(`Draft pick not owned by the expected team: ${id}`); return p; });
+  const givePicks = pickSide(picks.give, me), getPicks = pickSide(picks.get, them);
   const side = (roster, out, inn) => {
     const limitN = rosterLimit(ctx.league);
     let pool = rosterAfter(roster, out, inn);
@@ -469,30 +495,37 @@ export function evaluateTrade(ctx, partnerRosterId, give = [], get = [], picks =
     const p = ctx.pinfo(pid);
     if (p.inj) risks.push(`${p.name}: ${p.inj}${p.inj_body ? ` (${p.inj_body})` : ''}`);
     if (p.games < 3) risks.push(`${p.name}: only ${p.games} games of data this season`);
-    if (ctx.leagueType !== 'Redraft' && p.age && ((p.primary === 'RB' && p.age >= 28) || (['WR', 'TE'].includes(p.primary) && p.age >= 30) || (p.primary === 'QB' && p.age >= 35))) {
-      risks.push(`${p.name}: age ${p.age} — declining long-term value at ${p.primary} (${ctx.leagueType} league)`);
-    }
+    const band = ctx.leagueType === 'Redraft' ? null : ageBand(p.primary, p.age);
+    if (band?.stage === 'aging') risks.push(`${p.name} is ${p.age}: ${p.primary} starters of ${band.from} or more kept about ${band.two}% of their points two seasons later`);
   }
-  if ((picks.give || []).length || (picks.get || []).length) risks.push('Draft picks are listed but not valued numerically; weigh them yourself.');
-  const market = marketCompare(ctx, give, get);
+  const unpriced = [...givePicks, ...getPicks].filter(p => p.value == null);
+  if (unpriced.length) risks.push(`No market value for ${unpriced.map(p => p.label).join(', ')}, counted as 0.`);
+  const market = marketCompare(ctx, give, get, [...givePicks], [...getPicks]);
+  // With no lineup to win this season, a dynasty trade is about long-term value.
+  const longTerm = ctx.leagueType !== 'Redraft' && (!ctx.week || ctx.playoffs?.title_hopes === false || !ctx.trading.open) && market.diff_pct != null;
+  if (longTerm) {
+    verdict = market.diff_pct >= 8 ? 'Accept' : market.diff_pct <= -8 ? 'Decline' : 'Negotiate';
+    why = [`Judged on long-term trade value, because this season's lineup no longer decides it (your best lineup now: ${mine.ros_delta >= 0 ? '+' : ''}${mine.ros_delta} pts/week).`];
+  }
   if (market.give && market.get) {
     why.push(`Trade market (FantasyCalc, ${market.format}): you give ${market.give.toLocaleString('en-US')} in value and get ${market.get.toLocaleString('en-US')} (${market.diff >= 0 ? '+' : ''}${market.diff_pct}%).`);
-    if (market.diff_pct <= -25) risks.push(`By trade-market value you give up about ${Math.abs(market.diff_pct)}% more than you get.`);
+    if (market.diff_pct <= -25) risks.push(`By trade-market value you get about ${Math.abs(market.diff_pct)}% less than you give.`);
   }
   if (!ctx.trading.open) why.unshift(`${ctx.trading.note} This verdict is for reference only.`);
   return {
     trading: ctx.trading, partner: { roster_id: them.roster_id, team: ctx.teamName(them), manager: ctx.managerName(them) },
-    give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks,
+    give: give.map(p => card(ctx, p)), get: get.map(p => card(ctx, p)), picks: { give: givePicks.map(p => p.label), get: getPicks.map(p => p.label) }, basis: longTerm ? 'market' : 'lineup',
     you: mine, them: theirs, verdict, reasons: why, risks, market,
-    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) an outlook for the coming weeks: the current projection (QB, K and DEF pulled toward average, as their gaps fade), or a toned-down recent average for players without one (bye, injured). Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.',
+    method: 'Compares each team\'s optimal starting lineup before and after the trade, using (a) this week\'s projections and (b) an outlook for the coming weeks: the current projection (QB, K and DEF pulled toward average, as their gaps fade), or a toned-down recent average for players without one (bye, injured). Accept ≥ +1.0 pts/week for you; Decline ≤ −1.0. Thresholds are rules of thumb, not acceptance probabilities.' + (longTerm ? ' In a dynasty league with nothing left to win this season, the verdict uses trade value instead: Accept at +8% or more, Decline at −8% or less.' : ''),
   };
 }
 
-/** Sum of FantasyCalc values on each side; the verdict above stays lineup-based. */
-export function marketCompare(ctx, give, get) {
+/** Sum of FantasyCalc values on each side, draft picks included. */
+export function marketCompare(ctx, give, get, givePicks = [], getPicks = []) {
   const val = ids => ids.reduce((t, p) => t + (ctx.pinfo(p)?.market?.value ?? 0), 0);
   const missing = [...give, ...get].filter(p => ctx.pinfo(p)?.market?.value == null).map(p => ctx.pinfo(p)?.name || p);
-  const g = val(give), t = val(get);
+  const worth = l => l.reduce((t, p) => t + (p.value ?? 0), 0);
+  const g = val(give) + worth(givePicks), t = val(get) + worth(getPicks);
   return { give: g || null, get: t || null, diff: g && t ? t - g : null, diff_pct: g && t ? Math.round((t - g) / g * 100) : null, missing,
     format: `${ctx.market.dynasty ? 'dynasty' : 'redraft'}, ${ctx.market.qbs === 2 ? 'superflex' : '1QB'}, ${ctx.market.teams} teams, ${ctx.market.ppr} PPR`,
     source: { name: SOURCES.fantasycalc.name, at: ctx.marketAt }, note: 'Crowd-sourced trade values; context only. Players without a value count as 0.' };
@@ -546,42 +579,71 @@ export function playoffOdds(ctx, sims = 4000) {
     for (const row of snap.data) (history[row.roster_id] ||= []).push(row.points || 0);
   }
   const sched = ctx.snaps.sched?.data || {};
-  const weeks = Object.keys(sched).map(Number).filter(w => w >= (ctx.week || 1) && w < playoffStart).sort((a, b) => a - b);
+  const weeks = Object.keys(sched).map(Number).filter(w => w >= (ctx.week || 1) && w < playoffStart && !(+L.last_scored_leg >= w)).sort((a, b) => a - b);
   const allScores = Object.values(history).flat();
-  const leagueSd = stdev(allScores) || 20;
-  const params = {};
-  for (const r of ctx.rosters) {
-    const h = history[r.roster_id] || [];
-    params[r.roster_id] = { mu: h.length ? mean(h) : (mean(allScores) || 100), sd: h.length >= 4 ? stdev(h) : leagueSd };
-  }
   const table = teamTable(ctx);
-  const stakes = weeks.length === 1 && ctx.myRoster ? lastWeekStakes({ table, games: sched[weeks[0]], rosterId: ctx.myRoster.roster_id, spots: nPlayoff, settings: L }) : null;
   if (!weeks.length || !allScores.length) {
     return { available: false, reason: !allScores.length ? 'No completed weeks yet.' : ctx.playoffs || ctx.week >= playoffStart ? 'The regular season is over.' : 'Schedule unavailable.', teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: null })) };
   }
   const rand = rng(12345);
   const normal = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  // Projections say more about this week than past scores do; for later weeks a mix of both tested best.
+  const level = mean(allScores), scale = level / LEVEL, now = {}, later = {};
+  for (const r of ctx.rosters) now[r.roster_id] = weekOutlook(ctx, r);
+  // A team is finished when every starter it actually set is; its points are the ones Sleeper has counted.
+  const live = {};
+  if (weeks[0] === ctx.week) for (const m of ctx.snaps.matchups?.data || []) {
+    const st = (m.starters || []).map(pid => ctx.pinfo(pid)).filter(Boolean);
+    live[m.roster_id] = { points: m.points || 0, done: st.length > 0 && st.every(p => p.bye || p.game_status === 'final') };
+  }
+  const stakes = weeks.length === 1 && ctx.myRoster ? lastWeekStakes({ table, games: sched[weeks[0]], rosterId: ctx.myRoster.roster_id, spots: nPlayoff, settings: L, live }) : null;
+  const full = Object.fromEntries(ctx.rosters.map(r => [r.roster_id, lineupFor(ctx, r).optimal_total]));
+  const projLevel = mean(Object.values(full));
+  for (const r of ctx.rosters) {
+    const h = history[r.roster_id] || [];
+    later[r.roster_id] = level + LATER.proj * (full[r.roster_id] - projLevel) + (h.length ? LATER.history * (mean(h) - level) * h.length / (h.length + LATER.shrink) : 0);
+  }
+  const mineId = ctx.myRoster?.roster_id, split = { win: [0, 0], lose: [0, 0] };
+  const others = sched[weeks[0]].filter(g => !g.includes(mineId)).map(([a, b]) => ({ a, b, won: { [a]: [0, 0], [b]: [0, 0] } }));
   const made = Object.fromEntries(table.map(t => [t.roster_id, 0])), winsSum = { ...made };
   for (let s = 0; s < sims; s++) {
     const w = Object.fromEntries(table.map(t => [t.roster_id, t.wins + t.ties / 2]));
     const pf = Object.fromEntries(table.map(t => [t.roster_id, t.pf]));
+    const drift = Object.fromEntries(table.map(t => [t.roster_id, LATER.persist * scale * normal()]));
+    const score = (rid, wk) => (wk === ctx.week ? now[rid].mean + TEAM_SD * scale * Math.sqrt(now[rid].left) * normal() : later[rid] + drift[rid] + TEAM_SD * scale * normal());
+    const winners = []; // of the other games in the first simulated week, in the order of `others`
+    let first = null; // my result in the first simulated week
     for (const wk of weeks) for (const [a, b] of sched[wk]) {
-      const sa = params[a].mu + params[a].sd * normal(), sb = params[b].mu + params[b].sd * normal();
+      const sa = score(a, wk), sb = score(b, wk);
       pf[a] += sa; pf[b] += sb;
-      if (sa > sb) w[a]++; else w[b]++;
+      if (sa === sb) { w[a] += 0.5; w[b] += 0.5; } else w[sa > sb ? a : b]++;
+      if (wk === weeks[0] && sa !== sb && (a === mineId || b === mineId)) first = (sa > sb ? a : b) === mineId ? 'win' : 'lose';
+      else if (wk === weeks[0]) winners.push(sa === sb ? null : sa > sb ? a : b);
     }
     const order = Object.keys(w).map(Number).sort((x, y) => w[y] - w[x] || pf[y] - pf[x]);
     order.slice(0, nPlayoff).forEach(rid => { made[rid]++; });
+    if (mineId != null) winners.forEach((rid, i) => { if (rid == null) return; const n = others[i].won[rid]; n[0]++; if (order.indexOf(mineId) < nPlayoff) n[1]++; });
+    if (first) { split[first][0]++; if (order.indexOf(mineId) < nPlayoff) split[first][1]++; }
     for (const rid of order) winsSum[rid] += w[rid];
   }
+  // 0 and 100 are kept for "in none / all of the simulated seasons".
+  const pct = (n, of) => (n === 0 ? 0 : n === of ? 100 : Math.min(99, Math.max(1, Math.round(100 * n / of))));
+  const given = k => (split[k][0] >= 100 ? pct(split[k][1], split[k][0]) : null);
+  // Other games this week that move my odds by 4+ points (simulation noise is about 1-2).
+  const name = rid => ctx.teamName(ctx.rosters.find(r => r.roster_id === rid));
+  const rooting = mineId == null ? [] : others.filter(g => Object.values(g.won).every(n => n[0] >= 200)).map(({ a, b, won }) => {
+    const pa = pct(won[a][1], won[a][0]), pb = pct(won[b][1], won[b][0]);
+    return pa >= pb ? { root_for: name(a), against: name(b), pct_if: pa, pct_else: pb } : { root_for: name(b), against: name(a), pct_if: pb, pct_else: pa };
+  }).filter(g => g.pct_if - g.pct_else >= 4).sort((x, y) => (y.pct_if - y.pct_else) - (x.pct_if - x.pct_else));
   return {
-    available: true, sims, stakes: stakesText(stakes), weeks_simulated: weeks, playoff_teams: nPlayoff, playoff_week_start: playoffStart,
-    teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: Math.round(100 * made[t.roster_id] / sims), proj_wins: r1(winsSum[t.roster_id] / sims) })),
+    available: true, sims, rooting, stakes: stakesText(stakes, { if_lose: given('lose') }), weeks_simulated: weeks, playoff_teams: nPlayoff, playoff_week_start: playoffStart,
+    next_week: weeks[0], if_win: given('win'), if_lose: given('lose'),
+    teams: table.map(t => ({ roster_id: t.roster_id, playoff_pct: pct(made[t.roster_id], sims), proj_wins: r1(winsSum[t.roster_id] / sims) })),
     assumptions: [
-      `Each team's weekly score ~ Normal(mean, SD) of its completed weeks this season (SD falls back to the league-wide SD of ${r1(leagueSd)} with fewer than 4 games).`,
-      `Remaining regular-season schedule from Sleeper matchups, weeks ${weeks[0]}–${weeks[weeks.length - 1]}; the current week is simulated as unplayed.`,
-      `Top ${nPlayoff} by wins make the playoffs; ties broken by points for. Divisions, byes and custom tiebreakers are ignored.`,
-      'Does not account for roster changes, injuries or projections — a schedule-and-history model only.',
+      weeks[0] === ctx.week ? `Week ${ctx.week}: each team's best lineup by projection (Sleeper and ESPN average), plus points already scored, give or take ${r1(TEAM_SD * scale)} points (SD) for a full lineup.` : `Week ${ctx.week} is already counted in the standings.`,
+      'Later weeks: 40% of today\'s projected gap between teams plus up to 35% of the gap in season averages, with extra uncertainty.',
+      `Schedule from Sleeper matchups, weeks ${weeks[0]}–${weeks[weeks.length - 1]}. Top ${nPlayoff} by wins make the playoffs; ties broken by points for. Divisions, median games and custom tiebreakers are ignored.`,
+      'Tested on 7 league seasons (2023 to 2026): better than the old model, which used past scores only, but with several weeks left it was only slightly better than treating every game as a coin flip.',
     ],
   };
 }
@@ -703,7 +765,7 @@ export async function leagueDashboard(env, leagueId, shared) {
   const strat = strategy(ctx, odds, table, strength);
   const waivers = waiverAnalysis(ctx, { limit: 8 });
   const plan = weeklyPlan(ctx), ahead = lookAhead(ctx, plan?.pickups || []);
-  const fetched = Object.fromEntries(Object.entries(ctx.snaps).filter(([k]) => !k.startsWith('mh:')).map(([k, v]) => [k, v.fetched_at]));
+  const fetched = Object.fromEntries(Object.entries(ctx.snaps).filter(([k]) => !/^(mh|pw):/.test(k)).map(([k, v]) => [k, v.fetched_at]));
   const picks = (ctx.snaps.picks?.data || []).filter(p => p.owner_id === ctx.myRoster?.roster_id || p.previous_owner_id === ctx.myRoster?.roster_id)
     .map(p => ({ season: p.season, round: p.round, original: ctx.teamName(ctx.rosters.find(r => r.roster_id === p.roster_id)), own: p.owner_id === ctx.myRoster?.roster_id }));
   return {
@@ -716,7 +778,7 @@ export async function leagueDashboard(env, leagueId, shared) {
     me: ctx.myRoster ? { roster_id: ctx.myRoster.roster_id, team: ctx.teamName(ctx.myRoster) } : null,
     season: ctx.sc, standings: table.map(t => ({ ...t, playoff_pct: odds.teams?.find(o => o.roster_id === t.roster_id)?.playoff_pct ?? null, proj_wins: odds.teams?.find(o => o.roster_id === t.roster_id)?.proj_wins ?? null,
       strengths: strength.teams[t.roster_id]?.strengths || [], weaknesses: strength.teams[t.roster_id]?.weaknesses || [] })),
-    matchup, lineup, plan, ahead, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims, status: ctx.playoffs, stakes: odds.stakes || null },
+    matchup, lineup, plan, ahead, waivers, playoff: { available: odds.available, assumptions: odds.assumptions || [], reason: odds.reason || null, sims: odds.sims, status: ctx.playoffs, stakes: odds.stakes || null, next_week: odds.next_week ?? null, if_win: odds.if_win ?? null, if_lose: odds.if_lose ?? null, rooting: odds.rooting || [] },
     strategy: strat, strength: strength.teams[ctx.myRoster?.roster_id] || null,
     transactions: transactionsFeed(ctx), draft_picks: picks, scoring_check: await scoringCheckFull(env, ctx),
     sources: {
@@ -794,14 +856,14 @@ export async function overview(env) {
     ctxs.push(ctx);
     const { actions, lineup, matchup, waivers } = leagueActions(ctx, shared.settings);
     const table = teamTable(ctx);
-    const odds = playoffOdds(ctx, 1500);
+    const odds = playoffOdds(ctx);
     const meRow = table.find(t => t.is_me);
     out.push({
       league_id: l.league_id, name: ctx.league.name, format: ctx.formatTags, type: ctx.leagueType, sleeper_url: sleeperLeagueUrl(l.league_id),
       record: meRow ? `${meRow.wins}-${meRow.losses}${meRow.ties ? `-${meRow.ties}` : ''}` : null, rank: meRow?.rank ?? null, teams: table.length,
       pf: meRow?.pf ?? null, playoff_pct: odds.teams?.find(t => t.roster_id === meRow?.roster_id)?.playoff_pct ?? null,
       playoff_status: ctx.playoffs, playoff_stakes: odds.stakes || null,
-      matchup: matchup?.opponent ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, my_points: matchup.my_points, opp_points: matchup.opp_points } : null,
+      matchup: matchup?.opponent ? { opponent: matchup.opponent?.team, my_projected: lineup?.optimal_total ?? matchup.my_projected, opp_projected: matchup.opp_projected, my_points: matchup.my_points, opp_points: matchup.opp_points, chance: matchup.chance } : null,
       lineup_gain: lineup?.gain ?? null, issues: lineup?.issues.filter(i => i.severity !== 'info').length ?? 0,
       top_waiver: waivers.candidates[0] ? { name: waivers.candidates[0].player.name, pos: waivers.candidates[0].player.pos, score: waivers.candidates[0].score } : null,
     });

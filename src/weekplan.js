@@ -9,7 +9,10 @@ import { lineupFor, card, activePool, rosterLimit, lineupMoveText } from './anal
 const r1 = x => Math.round(x * 10) / 10;
 const sum = a => a.reduce((t, x) => t + x, 0);
 const FUTURE_WEIGHT = 0.5;       // a point next week counts half: projections move, and rosters change
-const MIN_WEEK_GAIN = 1.5;       // smallest gain this week that is worth a roster move
+// Smallest gain this week that is worth a roster move. Backtested on both leagues, 2023-2026 (tools/pickuptest.mjs): RB, WR and TE
+// gains under 1.5 could not be told from zero, while defenses paid off from 1 point up in every season.
+const MIN_WEEK_GAIN = 1.5, MIN_WEEK_DEF = 1;
+const QUESTIONABLE_SHORTFALL = 1; // points a Questionable player who does play scored below his projection (same test)
 const MIN_TOTAL_GAIN = 2.5;      // or this much once the coming weeks are counted
 const MAX_PICKUPS = 3;
 // A good or tough week: this far from the player's own average over the weeks shown. Roughly the typical
@@ -166,13 +169,13 @@ export function lookAhead(ctx, planned = []) {
 /**
  * The best pickup among those worth a move: highest score, with two exceptions.
  * - A Questionable player who would start with nobody able to replace him late (`stranded`) gives way to any healthy
- *   pickup that gains as much this week.
+ *   pickup that gains as much this week, give or take the point Questionable players usually fall short.
  * - At a position with a single slot (`single`), someone who mainly helps later gives way to someone who helps now,
  *   unless his score is clearly higher: only one of them can start, and the later move can wait a week.
  * options: [{ pos, week, score, healthy, stranded }]
  */
 export function choosePickup(options, single = new Set()) {
-  const left = options.filter(o => !(o.stranded && options.some(h => h.healthy && h.week >= o.week - 0.05)));
+  const left = options.filter(o => !(o.stranded && options.some(h => h.healthy && h.week >= o.week - QUESTIONABLE_SHORTFALL - 0.001)));
   const canWait = o => single.has(o.pos) && o.week < MIN_WEEK_GAIN && left.some(h => h.pos === o.pos && h.week >= MIN_WEEK_GAIN && o.score - h.score < MIN_WEEK_GAIN);
   return left.filter(o => !canWait(o)).reduce((best, o) => (!best || o.score > best.score ? o : best), null);
 }
@@ -203,7 +206,7 @@ export function weeklyPlan(ctx) {
       // Kicker gaps hold up too poorly to spend a move on unless there is no kicker at all.
       if (p.primary === 'K' && Math.max(week, ...later) < 4) continue;
       const score = week + FUTURE_WEIGHT * sum(later);
-      if (week < MIN_WEEK_GAIN && score < MIN_TOTAL_GAIN) continue;
+      if (week < (p.primary === 'DEF' ? MIN_WEEK_DEF : MIN_WEEK_GAIN) && score < MIN_TOTAL_GAIN) continue;
       const stranded = p.inj === 'Questionable' && l.optimal.includes(pid)
         && gamePlan({ slots: ctx.slots, optimal: l.optimal, pool: [...pool, pid], pinfo: ctx.pinfo }).plans.some(x => x.player.id === pid && x.verdict === 'no_backup');
       options.push({ pid, pos: p.primary, l, week, later, score, healthy: !p.inj, stranded });
