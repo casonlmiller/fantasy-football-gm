@@ -6,7 +6,6 @@ Order: data that cannot be fetched again later, contradictions between pages, kn
 
 ## 1. Data we can't get back
 
-1. **Save projections and trade values as they stand today.** Sleeper and ESPN overwrite a week's projections until kickoff, Sleeper then clears players who did not play, and FantasyCalc has no history. The log names this as the reason three rules could not be tested.
 2. **Bring the hosted copy's history into the local copy.** The hosted database is exported on 2026-12-22. Its briefings, saved advice and alerts exist nowhere else, and nothing reads that file yet.
 3. **Save the kickoff forecast.** The weather flags were tested with the weather that occurred, not with the forecast the app shows.
 
@@ -27,4 +26,4 @@ Order: data that cannot be fetched again later, contradictions between pages, kn
 
 ## Done
 
-Nothing yet.
+- Round 16: save projections and trade values as they stand today (was item 1).

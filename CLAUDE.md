@@ -94,7 +94,8 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-all.js` runs every `*-tests.js` in parallel (264 checks): `run-tests.js` (end to end, including multi-user isolation), `report-tests.js`, `dynasty-tests.js`, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `docs/backlog.md`: ranked list for the improvement rounds. `tools/snapshot.mjs <username>` saves projections and trade values to `history/` (gitignored; cannot be fetched again, so never delete it).
+- `test/run-all.js` runs every `*-tests.js` in parallel: `run-tests.js` (end to end, including multi-user isolation), `report-tests.js`, `dynasty-tests.js`, `snapshot-tests.js`, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands

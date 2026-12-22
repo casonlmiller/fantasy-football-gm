@@ -335,8 +335,18 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Sources.** Sleeper matchups and rosters (official); Sleeper and ESPN projections, FantasyCalc values (unofficial); nflverse injuries and player stats. Read 2026-12-21.
 
+## Round 16: saving projections and trade values before they are gone
+
+**Change.** `tools/snapshot.mjs` saves the projections of this week and the next three (Sleeper and ESPN), betting lines with kickoff times, and FantasyCalc trade values. Each run adds one compressed file under `history/` (ignored by git) and never changes an older one. It works without the Worker.
+
+**Why.** Three things could not be tested because this data is overwritten: the weight of coming weeks in the weekly plan, dynasty drops by trade value, and how good projections are one or two weeks early (rounds 10 and 15). The hosted copy shuts down on 2026-12-22, and its database only kept the newest version of each week anyway.
+
+**Checked.** 10 new tests. First real run on 2026-12-21, before the Monday night game: weeks 15 to 18, 475 to 560 Sleeper and 414 to 431 ESPN projections a week, trade values for both leagues' formats, 192 KB, no source failed.
+
+**Limits.** It only saves when someone runs it. The last weeks of one season are too little to test a rule. The kickoff forecast is not saved.
+
 ## Deployed
-Round 15 is not deployed.
+Rounds 15 and later are not deployed.
 
 2026-12-15: rounds 1-8 went live (dashboard first, then the Worker). A full refresh on the live system succeeded for every source.
 
