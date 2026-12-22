@@ -10,6 +10,8 @@ import { isValidTimeZone, nowIso } from './time.js';
 import { SOURCES } from './sources.js';
 import { r1 } from './scoring.js';
 import { zeroStarters } from './zeros.js';
+import { reportCard } from './grade.js';
+import { dynastyView, draftPicks } from './dynasty.js';
 
 const S = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const str = description => ({ type: 'string', description });
@@ -88,12 +90,13 @@ export const TOOLS = [
   { name: 'gm_rosters', description: 'Every team\'s roster in one league (compact player cards), for building trades.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => {
       const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id);
-      return { league_id: id, my_roster_id: ctx.myRoster?.roster_id ?? null, teams: ctx.rosters.map(r => ({ roster_id: r.roster_id, team: ctx.teamName(r), manager: ctx.managerName(r), is_me: r === ctx.myRoster,
+      const picks = ctx.leagueType === 'Redraft' ? [] : draftPicks(ctx);
+      return { league_id: id, my_roster_id: ctx.myRoster?.roster_id ?? null, teams: ctx.rosters.map(r => ({ picks: picks.filter(p => p.owner === r.roster_id).map(p => ({ id: p.id, label: p.label, value: p.value })), roster_id: r.roster_id, team: ctx.teamName(r), manager: ctx.managerName(r), is_me: r === ctx.myRoster,
         players: (r.players || []).map(pid => card(ctx, pid)).filter(Boolean).sort((a, b) => (b.avg ?? 0) - (a.avg ?? 0)) })) };
     } },
   { name: 'gm_waivers', description: 'Available players ranked by value to my team in one league, with suggested drops, FAAB ranges and reasons.', inputSchema: S({ league_id: str('Sleeper league id'), position: str('Optional: QB, RB, WR, TE, K, DEF'), limit: { type: 'integer', minimum: 1, maximum: 40 } }, ['league_id']), annotations: READ,
     run: async (env, { league_id, position, limit }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); return { league_id: id, ...waiverAnalysis(ctx, { position: position || null, limit: limit || 20 }) }; } },
-  { name: 'gm_trade_evaluate', description: 'Evaluate a trade: lineup impact for both teams this week and rest of season, verdict Accept/Negotiate/Decline with reasons and risks.', inputSchema: S({ league_id: str('Sleeper league id'), partner_roster_id: { type: 'integer' }, give: { type: 'array', items: { type: 'string' } }, get: { type: 'array', items: { type: 'string' } }, give_picks: { type: 'array', items: { type: 'string' } }, get_picks: { type: 'array', items: { type: 'string' } } }, ['league_id', 'partner_roster_id', 'give', 'get']), annotations: READ,
+  { name: 'gm_trade_evaluate', description: 'Evaluate a trade: lineup impact for both teams this week and rest of season, verdict Accept/Negotiate/Decline with reasons and risks.', inputSchema: S({ league_id: str('Sleeper league id'), partner_roster_id: { type: 'integer' }, give: { type: 'array', items: { type: 'string' } }, get: { type: 'array', items: { type: 'string' } }, give_picks: { type: 'array', items: { type: 'string' }, description: 'Draft pick ids from gm_rosters or gm_dynasty (season:round:original roster id)' }, get_picks: { type: 'array', items: { type: 'string' } } }, ['league_id', 'partner_roster_id', 'give', 'get']), annotations: READ,
     run: async (env, a) => { const id = await requireLeague(env, a.league_id); const ctx = await buildContext(env, id); return evaluateTrade(ctx, a.partner_roster_id, a.give || [], a.get || [], { give: a.give_picks || [], get: a.get_picks || [] }); } },
   { name: 'gm_trade_finder', description: 'Find realistic 1-for-1 trades where both teams\' optimal lineups improve. Returns none once the league\'s trade deadline has passed (see trading).', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
     run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); return tradeFinder(ctx); } },
@@ -140,6 +143,10 @@ export const TOOLS = [
       const sc = seasonContext(await kvGet(env, 'nfl_state'));
       return zeroStarters(env, id, { season: season || null, meId: env.USER?.sleeper_user?.user_id || null, currentSeason: sc.season, currentWeek: sc.week });
     } },
+  { name: 'gm_report_card', description: 'How the advice did in one league: for each finished week, the points you scored, the points the lineup advised before kickoff would have scored, and the best possible lineup in hindsight; plus how suggested pickups scored against the players to drop. Advice is only graded for weeks it was saved.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+    run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); if (!ctx) throw new Error('No data for this league yet. Run gm_refresh.'); return reportCard(env, ctx); } },
+  { name: 'gm_dynasty', description: 'Dynasty and keeper leagues: every team ranked by trade value of players plus future draft picks, my aging players, my picks, whether to contend or rebuild, and trade ideas (1-for-1, 2-for-1, with picks) that are close to even in value.', inputSchema: S({ league_id: str('Sleeper league id') }, ['league_id']), annotations: READ,
+    run: async (env, { league_id }) => { const id = await requireLeague(env, league_id); const ctx = await buildContext(env, id); if (!ctx) throw new Error('No data for this league yet. Run gm_refresh.'); return dynastyView(ctx); } },
   { name: 'gm_alerts', description: 'Alert history (newest first), optionally filtered by status.', inputSchema: S({ status: str('new | read | acknowledged | dismissed | completed | expired (closed automatically) | open (new+read) | all'), limit: { type: 'integer', minimum: 1, maximum: 200 }, include_simulated: { type: 'boolean' } }), annotations: READ,
     run: async (env, { status = 'all', limit = 60, include_simulated = true } = {}) => {
       const where = ['user_id = ?']; const binds = [userId(env)];

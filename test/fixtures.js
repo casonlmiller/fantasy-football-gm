@@ -131,7 +131,7 @@ function extraFeed(u) {
     for (let w = WEEK - 4; w < WEEK; w++) lines.push(`${SEASON},${w},${gsis(MY.benchRb)},RB,12.0,6.0`);
     return 'season,week,player_id,position,total_fantasy_points_exp,total_fantasy_points\n' + lines.join('\n') + '\n';
   }
-  if (u.host === 'api.fantasycalc.com') return ranked.map((id, i) => ({ player: { sleeperId: id, name: players[id].full_name, position: players[id].position }, value: 10000 - i * 10, overallRank: i + 1, positionRank: 1, trend30Day: 0 }));
+  if (u.host === 'api.fantasycalc.com') return [...(u.searchParams.get('isDynasty') === 'true' ? pickValues : []), ...ranked.map((id, i) => ({ player: { sleeperId: id, name: players[id].full_name, position: players[id].position }, value: 10000 - i * 10, overallRank: i + 1, positionRank: 1, trend30Day: 0 }))];
   return null;
 }
 
@@ -245,9 +245,16 @@ export const transactions = {
   L2: { [WEEK]: [], [WEEK - 1]: [] },
 };
 
+// Retry waits are real time that proves nothing here: run them at once (request timeouts keep their length).
+const realTimeout = globalThis.setTimeout;
+export const fastRetries = () => { globalThis.setTimeout = (f, ms, ...a) => realTimeout(f, ms < 15000 ? Math.min(ms, 2) : ms, ...a); };
+
 // ---------- fetch mock ----------
 // kickoffHours: how far ahead the unlocked games kick off. projStub: player ids whose projection row
 // is an empty stub, the way real Sleeper publishes some Questionable players (seen live, week 11 2026).
+// Draft picks as FantasyCalc publishes them (ids seen 2026-12-21): plain ids count rounds from 1, tiered ids from 0.
+const pickValues = [2027, 2028].flatMap(y => [1, 2, 3, 4].flatMap(r => [[`FP_${y}_${r}`, 3000 / r - (y - 2027) * 200], ...(y === 2027 ? [['early', 1.4], ['mid', 1.1], ['late', 0.9]].map(([t, k]) => [`FP_${y}_${t}_${r - 1}`, Math.round(3000 * k / r)]) : [])]))
+  .map(([sleeperId, value]) => ({ player: { sleeperId, name: sleeperId, position: 'PICK' }, value: Math.round(value), overallRank: 1, positionRank: 1, trend30Day: 0 }));
 export const net = { calls: [], fail: new Set(), emails: [], discord: [], mutate: null, kickoffHours: 72, projStub: new Set(), espnScale: {}, espnDrop: new Set(), espnUnknown: new Set() };
 export function installFetch() {
   globalThis.fetch = async (input, init = {}) => {
@@ -261,7 +268,7 @@ export function installFetch() {
     const p = u.pathname;
     const extra = extraFeed(u);
     if (extra != null) return typeof extra === 'string' ? new Response(extra, { status: 200, headers: { 'content-type': 'text/csv' } }) : ok(extra);
-    if (u.host === 'api.sleeper.app' && p === '/v1/state/nfl') return ok({ week: WEEK, leg: WEEK, season: SEASON, season_type: 'regular', display_week: WEEK, league_season: SEASON, previous_season: '2025' });
+    if (u.host === 'api.sleeper.app' && p === '/v1/state/nfl') return ok({ week: net.week ?? WEEK, leg: net.week ?? WEEK, season: SEASON, season_type: net.seasonType || 'regular', display_week: net.week ?? WEEK, league_season: SEASON, previous_season: '2025' });
     if (u.host === 'discord.com' && p.startsWith('/api/webhooks/')) { net.discord.push({ url, body: JSON.parse(init.body) }); return new Response(null, { status: 204 }); }
     if (p === '/v1/user/testgm' || p === '/v1/user/U1') return ok(ME);
     // A second person: owns roster 1 in L1 (shared league) and follows only L1.

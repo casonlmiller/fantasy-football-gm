@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --no-warnings test/run-tests.js",
+    "test": "node test/run-all.js",
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute ffgm --remote --file=schema.sql"
   },

@@ -4,6 +4,7 @@ import { activeLeagues, kvGet, kvPut, blobGet, digestOf, userId } from './store.
 import { route, deliver, alertEmail } from './notify.js';
 import { SOURCES } from './sources.js';
 import { nowIso } from './time.js';
+import { recordLineup } from './grade.js';
 
 const STATUS_RANK = { null: 0, Questionable: 1, Doubtful: 2, Out: 3, IR: 3, PUP: 3, Sus: 3, NFI: 3, DNR: 3, COV: 3 };
 
@@ -158,6 +159,8 @@ export async function detectAll(env, { leaguePrev = {}, override = null, onlyLea
     checked.set(l.league_id, { ctx, live });
     // With the title out of reach, pickups are for the daily briefing, not an interruption.
     const pickupSeverity = ctx.playoffs?.title_hopes === false ? 'info' : 'important';
+    // The report card needs what was advised before kickoff. A failure here must never stop an alert.
+    if (!simulated && !override) await recordLineup(env, ctx).catch(e => console.error('report card:', e.message));
     if (ctx.week) {
       const { actions } = leagueActions(ctx, settings);
       for (const a of actions.filter(x => x.severity !== 'info' || x.kind === 'risk')) {

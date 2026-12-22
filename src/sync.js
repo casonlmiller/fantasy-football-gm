@@ -251,7 +251,7 @@ export async function syncLeague(env, leagueId, sc, { daily = false } = {}) {
     await pool(weeks, 3, async w => {
       try {
         const m = await sleeper.matchups(leagueId, w);
-        await snapshotPut(env, leagueId, `mh:${w}`, m.map(x => ({ roster_id: x.roster_id, matchup_id: x.matchup_id, points: x.points ?? 0, players_points: x.players_points || {} })));
+        await snapshotPut(env, leagueId, `mh:${w}`, m.map(x => ({ roster_id: x.roster_id, matchup_id: x.matchup_id, points: x.points ?? 0, starters: x.starters || [], players_points: x.players_points || {} })));
       } catch (e) { warnings.push(`mh:${w}: ${e.message}`); }
     });
     // Remaining regular-season pairings for the playoff simulation.
@@ -268,6 +268,16 @@ export async function syncLeague(env, leagueId, sc, { daily = false } = {}) {
         });
         await snapshotPut(env, leagueId, 'sched', sched);
       } catch (e) { warnings.push(`sched: ${e.message}`); }
+    }
+  }
+  // Playoff weeks, for the report card only: kept apart from mh:, which feeds season averages and the odds.
+  if (sc.week && ['regular', 'postseason'].includes(sc.mode)) {
+    const lastDone = sc.mode === 'postseason' ? 18 : sc.week - 1;
+    for (let w = playoffStart; w <= lastDone; w++) {
+      const have = await env.DB.prepare('SELECT fetched_at FROM snapshots WHERE league_id = ? AND kind = ?').bind(leagueId, `pw:${w}`).first();
+      if (have && !(daily && w === lastDone)) continue;
+      const r = await optional(`pw:${w}`, async () => (await sleeper.matchups(leagueId, w)).filter(x => x.matchup_id != null).map(x => ({ roster_id: x.roster_id, matchup_id: x.matchup_id, points: x.points ?? 0, starters: x.starters || [], players_points: x.players_points || {} })));
+      if (r !== true) warnings.push(r);
     }
   }
   await env.DB.prepare('UPDATE leagues SET name = ?, updated_at = ? WHERE league_id = ?').bind(league.name, nowIso(), leagueId).run();

@@ -1,7 +1,7 @@
 // End-to-end tests against the real Worker code with D1 on SQLite and a mocked network.
 import { readFileSync } from 'node:fs';
 import { D1 } from './d1shim.js';
-import { installFetch, net, L1, L1P, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK, schedule } from './fixtures.js';
+import { installFetch, fastRetries, net, L1, L1P, L2, MY, players, LOCKED_TEAMS, BYE_TEAMS, WEEK, schedule } from './fixtures.js';
 import worker, { handleRpc } from '../src/index.js';
 import { SCHEMA } from '../src/schema.js';
 import { fantasyPoints, optimizeLineup, eligible } from '../src/scoring.js';
@@ -18,7 +18,7 @@ import { tradeWindow, positionalStrength } from '../src/analysis.js';
 import { gamePlan, flexibleOrder, planText } from '../src/gameplan.js';
 import { trackRecord, likelyRange, outlook, TRACK_RECORD } from '../src/calibration.js';
 
-installFetch();
+installFetch(); fastRetries();
 const env = { DB: new D1(), ACCESS_TOKEN: 'tok_test_123456789', RESEND_API_KEY: 're_test', ALERT_EMAIL_TO: 'me@example.com', EMAIL_FROM: 'Fantasy GM <onboarding@resend.dev>', DASHBOARD_URL: 'https://claude.ai/test' };
 let pass = 0, fail = 0; const results = [];
 function check(name, cond, detail = '') { (cond ? pass++ : fail++); results.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`); }
@@ -257,6 +257,15 @@ check('trade finder: proposals are mutually beneficial', tf.proposals.every(p =>
   check('last week: clinched and eliminated', /clinched/.test(stakesText(sk(T(12, 5, 6, 4)))) && /no longer/.test(stakesText(sk(T(2, 9, 10, 11)))));
   check('last week: not claimed with divisions or median games', sk(T(8, 7, 10, 2), 1, 2, { divisions: 2 }) === null && sk(T(8, 7, 10, 2), 1, 2, { league_average_match: 1 }) === null && stakesText(null) === null);
 
+  // CFFL on 2026-12-21: 100% odds beside "you need other results". Points for and finished games settle it.
+  const cffl = [[1, 6, 2099.2], [2, 7, 1977.28], [3, 5, 1874.54], [4, 7, 1969.42], [5, 8, 1953.92], [6, 7, 2057.4], [7, 6, 1962.26], [8, 10, 2059.16]].map(([roster_id, wins, pf]) => ({ roster_id, wins, ties: 0, pf }));
+  const wk = { 1: 140.34, 2: 155.68, 3: 105.56, 4: 107.74, 5: 157.8, 6: 143.3, 7: 105.48, 8: 162.54 };
+  const cf = open => lastWeekStakes({ table: cffl, games: [[1, 5], [2, 6], [3, 7], [4, 8]], rosterId: 6, spots: 4, live: Object.fromEntries(Object.entries(wk).map(([id, points]) => [id, { points, done: !open.includes(+id) }])) });
+  check('last week: a loss is still "in" when finished games and points for settle it', cf([6]).lose === 'in' && stakesText(cf([6])) === 'You have clinched a playoff spot.', JSON.stringify(cf([6])));
+  check('last week: a rival still playing for the same record keeps it open', cf([6, 1]).lose === 'open' && cf([6, 1]).win === 'in', JSON.stringify(cf([6, 1])));
+  check('last week: a result that can no longer happen is not described', cf([]).win === null && cf([]).lose === 'in', JSON.stringify(cf([])));
+  check('last week: the sentence never contradicts a 100% simulation', /every time in the simulation/.test(stakesText({ win: 'in', lose: 'open' }, { if_lose: 100 })) && /need other results/.test(stakesText({ win: 'in', lose: 'open' }, { if_lose: 40 })));
+
   // Through the app: Sleeper's weekly pairing is stale, the bracket says otherwise.
   const mine = 3, stale = L1.matchups[WEEK].find(m => m.roster_id === mine).matchup_id, staleOpp = L1.matchups[WEEK].find(m => m.matchup_id === stale && m.roster_id !== mine).roster_id;
   const opp = [1, 2, 4, 5, 6].find(x => x !== staleOpp), bye = [7, 8, 9].find(x => x !== staleOpp);
@@ -347,9 +356,9 @@ check('delivery logged', del?.ok === 1 && del.channel === 'email');
 // ---- Weeks ahead and the combined weekly plan ----
 {
   // Real CFFL case, 2026-12-16: Questionable Monday-night QB with a better week 17 vs a healthy QB projected higher now.
-  const risky = { id: 'risky', week: 1.5, score: 2.8, healthy: false, stranded: true }, safe = { id: 'safe', week: 2.5, score: 2.6, healthy: true, stranded: false }, less = { ...safe, id: 'less', week: 1, score: 1.2 };
+  const risky = { id: 'risky', week: 1.5, score: 2.8, healthy: false, stranded: true }, safe = { id: 'safe', week: 2.5, score: 2.6, healthy: true, stranded: false }, less = { ...safe, id: 'less', week: 0.4, score: 1.2 };
   check('pickup: a Questionable player nobody can cover gives way to a healthy one who gains as much', choosePickup([risky, safe]).id === 'safe' && choosePickup([safe, risky]).id === 'safe');
-  check('pickup: he is still picked when no healthy player gains as much, or when he has a backup', choosePickup([risky, less]).id === 'risky' && choosePickup([risky]).id === 'risky' && choosePickup([{ ...risky, stranded: false }, safe]).id === 'risky' && choosePickup([]) === null);
+  check('pickup: he is still picked when no healthy player comes within a point, or when he has a backup', choosePickup([risky, less]).id === 'risky' && choosePickup([risky]).id === 'risky' && choosePickup([{ ...risky, stranded: false }, safe]).id === 'risky' && choosePickup([]) === null);
   const one = new Set(['QB']), later = { id: 'later', pos: 'QB', week: 0.2, score: 2.75, healthy: true }, now = { id: 'now', pos: 'QB', week: 2.5, score: 2.5, healthy: true };
   check('pickup: at a one-starter position, help now beats a similar player who mostly helps later', choosePickup([later, now], one).id === 'now' && choosePickup([{ ...later, score: 6 }, now], one).id === 'later' && choosePickup([later], one).id === 'later' && choosePickup([later, now]).id === 'later');
   check('final week: 6 teams from week 15 and 4 teams from week 16 both end in week 17; unknown formats are not guessed', finalWeek({ playoff_week_start: 15, playoff_teams: 6 }) === 17 && finalWeek({ playoff_week_start: 16, playoff_teams: 4 }) === 17 && finalWeek({ playoff_week_start: 15, playoff_teams: 6, playoff_round_type: 2 }) === null);

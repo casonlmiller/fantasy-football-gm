@@ -1,12 +1,13 @@
 // Daily GM briefing: built deterministically from current data, stored per local
 // date, emailed once (idempotent across cron ticks).
 import { weeklyPlan, planSummary } from './weekplan.js';
+import { recordPickups } from './grade.js';
 import { loadShared, buildContext, leagueActions, lineupMoveText, tradeFinder, teamTable, playoffOdds, positionalStrength, strategy, sleeperLeagueUrl } from './analysis.js';
 import { activeLeagues, getSettings, kvGet, kvPut, ukey, userId } from './store.js';
 import { localParts, hhmmToMin, nowIso, formatLocal } from './time.js';
 import { deliver, channels } from './notify.js';
 
-export async function buildBriefing(env, { now = Date.now() } = {}) {
+export async function buildBriefing(env, { now = Date.now(), record = false } = {}) {
   const shared = await loadShared(env);
   const settings = shared.settings;
   const leagues = await activeLeagues(env);
@@ -26,7 +27,8 @@ export async function buildBriefing(env, { now = Date.now() } = {}) {
         moves_text: lineupMoveText(lineup), act_by: lineup.act_by,
         posture: lineup.posture, posture_note: lineup.posture_note });
     }
-    const plan = planSummary(weeklyPlan(ctx));
+    const weekPlan = weeklyPlan(ctx), plan = planSummary(weekPlan);
+    if (record) await recordPickups(env, ctx, weekPlan).catch(e => console.error('report card:', e.message));
     if (plan) out.plans.push({ league: ctx.league.name, league_id: ctx.leagueId, text: plan });
     const topW = waivers.candidates.slice(0, 3);
     if (topW[0] && topW[0].score >= settings.waiver_alert_threshold) waiverOpps++;
@@ -94,7 +96,7 @@ export async function maybeSendBriefing(env, { now = Date.now(), force = false }
   const attemptsKey = ukey(env, `briefing_attempts:${local.date}`);
   const attempts = (await kvGet(env, attemptsKey, 0)) || 0;
   if (!force && attempts >= 3) return { skipped: 'delivery failed 3 times today; see deliveries', local_date: local.date };
-  const b = await buildBriefing(env, { now });
+  const b = await buildBriefing(env, { now, record: true });
   await env.DB.prepare('INSERT INTO briefings (user_id, local_date, data, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, local_date) DO UPDATE SET data = excluded.data, created_at = excluded.created_at')
     .bind(uid, local.date, JSON.stringify(b), nowIso()).run();
   if (!pushes) return { built: true, emailed: false, reason: settings.email_enabled ? 'no notification channel set up (in-app only)' : 'notifications turned off in settings' };

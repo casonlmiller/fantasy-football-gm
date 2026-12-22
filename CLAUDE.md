@@ -49,13 +49,21 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - Deployed 2026-12-16: dashboard `1797431350-88d9`, Worker `f2e21dde`. Either order works for rolling it back.
 - Do not go back to past scores for the current week: tested worse than a coin flip.
 
+## Report card, backtests, dynasty mode (round 15, 2026-12-21; NOT deployed)
+- `src/grade.js` (tool `gm_report_card`, tab "Report Card"): `detectAll` saves the fully advised lineup in `recommendations`, frozen player by player at kickoff; the daily briefing saves suggested pickups. Graded once a week is final. Only works while the Worker runs; `tools/report-card.mjs` and `tools/grade-briefings.mjs` work without it.
+- `src/dynasty.js` (tool `gm_dynasty`, tab "Dynasty", hidden for redraft): pick ownership and values, team totals, `AGE_CURVE` (from `tools/agetest.mjs`), direction by points rank, trade ideas. `gm_trade_evaluate` takes pick ids `season:round:original roster id`; in the offseason or with no title hopes a dynasty verdict uses trade value (`basis: 'market'`).
+- `lastWeekStakes` in `src/playoffs.js` counts finished games and points for. `pw:<week>` snapshots hold fantasy playoff weeks, kept apart from `mh:` so averages and odds do not move.
+- Tested and rejected: projection weights by position, taking points off Questionable players, other drop orders. See the improvement log before trying again.
+- Backtests share `tools/history.mjs`; set `HISTORY_CACHE=<folder>` (first download of four seasons took 6 minutes).
+- When deploying: the artifact must declare the two new tools (25 in all), or those tabs cannot load.
+
 ## Extra data sources (added 2026-11-22, `src/extras.js`)
 - Betting lines + projected team points from the ESPN scoreboard (`parseOdds` in `src/sources.js`; ESPN drops a line after the game, so the last one seen is kept).
 - Kickoff weather for outdoor games from Open-Meteo (venue city geocoded once, cached as `geo:` kv).
 - Official injury/practice reports from nflverse `injuries_<season>.csv`, joined via the DynastyProcess ID map (gsis -> Sleeper).
 - ESPN news headlines, linked by ESPN athlete id and kept only when the story names the player.
 - Expected fantasy points (ffopportunity, last 4 completed weeks) and snap-share trend (from Sleeper usage).
-- FantasyCalc trade values per league format (dynasty/redraft, QBs, teams, PPR). FantasyCalc lists no draft picks, so picks are still unvalued.
+- FantasyCalc trade values per league format (dynasty/redraft, QBs, teams, PPR). It also lists draft picks (seen 2026-12-21): `FP_<year>_<round>` counts rounds from 1, `FP_<year>_early|mid|late_<round>` (next draft only) counts them from 0.
 - All of it is context only: it never changes projections or the optimizer. Flags (`p.flags`, tone good/warn/bad) summarize it on cards. These steps are in `EXTRA_STEPS` and don't mark a refresh as failed.
 
 ## Architecture
@@ -86,7 +94,7 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 - `src/store.js`: D1 helpers, chunked JSON blobs, settings defaults.
 - `schema.sql` is the source of truth for the schema; `src/schema.js` is generated from it.
   - The tests fail if the two differ. Regenerate with: `node -e "const fs=require('fs');fs.writeFileSync('src/schema.js','// Generated from schema.sql (kept in sync by test/run-tests.js).\nexport const SCHEMA = '+JSON.stringify(fs.readFileSync('schema.sql','utf8'))+';\n')"`
-- `test/run-tests.js`: 222 end-to-end checks (including multi-user isolation), using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
+- `test/run-all.js` runs every `*-tests.js` in parallel (264 checks): `run-tests.js` (end to end, including multi-user isolation), `report-tests.js`, `dynasty-tests.js`, using a D1 shim on `node:sqlite` and mocked Sleeper/ESPN/Resend (`test/fixtures.js`, synthetic but API-shaped).
 - `test/ui/harness.mjs`: renders every dashboard view in headless Chrome with a stubbed `window.claude`. It needs Playwright; the import path inside is from the old machine.
 
 ## Commands
@@ -117,6 +125,5 @@ A personal, **advisory-only** fantasy football GM for the user's Sleeper leagues
 3. Add the connector in claude.ai and run the dashboard's acceptance buttons (Simulate critical event, Send test notification).
 4. Known gaps:
    - Waiver deadlines aren't computed (Sleeper's `waiver_day_of_week` meaning is unverified).
-   - Draft picks are not valued.
    - No news text or weather, because no free official source was found.
    - Trade finder is 1-for-1 only.
