@@ -9,7 +9,7 @@ import { localParts, inWindow } from '../src/time.js';
 import { route } from '../src/notify.js';
 import { DEFAULT_SETTINGS } from '../src/store.js';
 import { blendProjection, espnStatLine } from '../src/projections.js';
-import { finalWeek, planSummary, choosePickup } from '../src/weekplan.js';
+import { finalWeek, planSummary, choosePickup, lookAhead } from '../src/weekplan.js';
 import { upsertAlert } from '../src/alerts.js';
 import { playoffStatus, lastWeekStakes, stakesText } from '../src/playoffs.js';
 import { playoffOdds, matchupScore } from '../src/analysis.js';
@@ -119,6 +119,15 @@ const owned1 = new Set(L1.rosters.flatMap(r => r.players));
 check('A4 waiver candidates are not on any L1 roster', w1.candidates.length > 0 && w1.candidates.every(c => !owned1.has(c.player.id)), `${w1.candidates.length} candidates`);
 check('A4 suggested drops are on my roster', w1.candidates.every(c => !c.drop || L1.rosters[2].players.includes(c.drop.id)));
 check('FAAB suggestion present in FAAB league', w1.faab && w1.candidates[0]?.faab_bid?.high >= 1);
+{
+  check('waivers: no "no drop to suggest" note while someone can go', w1.blocked === null && w1.candidates.length > 0);
+  // Monday evening: every game has started, so the bench is locked.
+  const { withUser, getUser } = await import('../src/users.js'), { waiverAnalysis, buildContext, loadShared } = await import('../src/analysis.js');
+  const uenv = withUser(env, await getUser(env, 'owner')), shared = await loadShared(uenv);
+  const ctx = await buildContext(uenv, 'L1', { ...shared, now: Date.now() + 5 * 86400e3 }), w = waiverAnalysis(ctx), ahead = lookAhead(ctx, []);
+  check('waivers: once the whole bench has played the page says so instead of staying empty', !w.candidates.length && /already played/.test(w.blocked?.text || ''), JSON.stringify(w.blocked)?.slice(0, 120));
+  check('waivers: it then names the same pickups as weeks ahead', ahead.weeks.length === 2 && JSON.stringify(w.blocked.coming) === JSON.stringify(ahead.pickups), `${ahead.pickups.length} pickups`);
+}
 const w2 = await call('gm_waivers', { league_id: 'L2' });
 const owned2 = new Set(L2.rosters.flatMap(r => r.players));
 check('A4 L2 availability is league-specific', w2.candidates.every(c => !owned2.has(c.player.id)) && !w2.faab);

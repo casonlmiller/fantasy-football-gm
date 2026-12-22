@@ -365,6 +365,18 @@ The Boomer Scoobs total is flattered: three weeks had a starter who did not play
 
 **Limits.** No forecast changed, only which number is shown. The expected score of a game in progress still assumes a steady pace (round 14).
 
+## Round 19: the waivers page explains itself after the games
+
+**Change.** Once every player outside your best lineup has played, the waivers page says that there is no drop to suggest right now and lists the pickups "Weeks ahead" already names, with their injury tag. Before, it said "No available player improves your lineup right now".
+
+**Why.** On the Monday evening of week 15, CFFL's waivers page was empty while the dashboard named three pickups for weeks 16 and 17 (Fernando Mendoza +4.7, Trevor Lawrence +4.1, New Orleans defense +2.4). With a full roster every pickup needs a drop, and players whose game has started were never offered as one.
+
+**Tried and left out.** Offering players who have already played as drops for a later claim, scored by the usual outlook. For CFFL that put Drake Maye first (ruled out, +0.7), again a different answer from the weeks-ahead panel. Scoring such claims by the coming weeks' projections would be a new advice rule, and early projections are untested.
+
+**Checked.** 3 new tests, and both real leagues. Boomer Scoobs still had a bench player to drop, so its page did not change.
+
+**Limits.** Sleeper's own rules on dropping players after kickoff were not checked. While one bench player is still unlocked, the page judges pickups against dropping him only.
+
 ## Deployed
 Rounds 15 and later are not deployed.
 

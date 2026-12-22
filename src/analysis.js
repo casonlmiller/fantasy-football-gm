@@ -433,8 +433,14 @@ export function waiverAnalysis(ctx, { limit = 15, position = null } = {}) {
       replaces, track, reasons, faab_bid: bid, trending_adds: trend[f.id] || 0, usage: f.usage || null });
   }
   out.sort((a, b) => b.score - a.score);
+  // Late in the week everyone outside the best lineup may have played already: no drop is possible, so no pickup is either.
+  // Say so, and point to the same pickups as the weeks-ahead panel instead of showing an empty list.
+  const blocked = full && ctx.week && !droppable.length ? {
+    text: 'There is no drop to suggest right now, so no pickup either: every player outside your best lineup has already played this week or is playing.',
+    coming: (lookAhead(ctx, weeklyPlan(ctx)?.pickups || [])?.pickups || []).filter(p => !position || p.pos === position),
+  } : null;
   return {
-    candidates: out.slice(0, limit), roster_full: full, roster_count: pool.length, roster_limit: limitN, faab,
+    candidates: out.slice(0, limit), blocked, roster_full: full, roster_count: pool.length, roster_limit: limitN, faab,
     waiver_type: ({ 0: 'Rolling', 1: 'Reverse standings', 2: 'FAAB' })[ctx.settingsL.waiver_type] ?? 'Unknown',
     waiver_priority: r.settings?.waiver_position ?? null,
     waiver_schedule_note: waiverScheduleNote(ctx.settingsL),
